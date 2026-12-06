@@ -11,6 +11,43 @@ breaking language changes bump the minor version until 1.0.
 
 ## [Unreleased]
 
+### Stage 2.2 — modules (namespaced imports)
+
+- **`import "path.bsl" as Name`** in both compilers: the imported file's
+  top-level declarations are reachable only through the namespace —
+  functions `Name.f(...)` and structs as types and literals
+  (`Name.Point`, `Name.Point { x: 1, y: 2 }`). Constants are **not**
+  exposed through a namespace yet (referencing `Name.LIMIT` is a
+  compile error; a later stage will decide their story). A namespaced
+  import does **not** merge into the global namespace, so unqualified
+  use of an aliased declaration is a compile error. The legacy merge
+  form `import "path.bsl"` is unchanged.
+- Duplicate namespace names are compile errors (`duplicate module
+  alias`), including two different files under the same alias.
+  Qualification is single-level: `Name.member` only — no nested
+  `a.b.c` namespace syntax.
+- Implementation: neither compiler merges namespaced declarations into
+  the global tables. The C bootstrap keeps per-namespace side lists
+  (`g_ns_funcs`/`g_ns_structs`) and prefixes generated C symbols
+  (`bsl_ns_m_fn_add`, `BasaltStruct_m_Point`, `BasaltListm_Point`); the
+  Basalt-side compiler parks aliased imports in `%%NSBEGIN/%%NSEND`
+  regions with an `NSM|` member table and emits the same prefixed
+  symbols. Dump output shows qualified source text, so both parsers
+  stay byte-identical. Import-cycle and missing-file detection apply
+  to both forms.
+- VS Code extension (`editors/vscode/`): declarative language support for
+  `.bsl` files — TextMate syntax highlighting (qualified names like
+  `Math.Point` included), bracket matching/comment toggling, block
+  folding, and snippets. No runtime code and no bundled VSIX: package it
+  with `npx @vscode/vsce package` or run it from a development host (see
+  `editors/vscode/README.md`).
+- Tests: `tests/good_modules.bsl` (expected output diffed in `make
+  test`); `tests/bad_module_unknown.bsl` (unknown namespace member),
+  `tests/bad_module_unqualified.bsl` (unqualified use), and
+  `tests/bad_module_dup.bsl` (duplicate alias) are all rejected.
+  Deeper module features (visibility, re-exports) are not designed yet —
+  early alpha, expect this surface to evolve.
+
 ### Stage 2.1 — structs
 
 - **`make struct Name { field: type ... }`** in both compilers:

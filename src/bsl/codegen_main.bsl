@@ -42,7 +42,7 @@ make main function {
         output = text_slice(input, 0, text_length(input)) + ".c"
     }
     let src: text = read_file(input)
-    let toks: list of text = expand_imports(tokenize(src), dir_of(input), "", 0)
+    let toks: list of text = expand_imports(tokenize(src), dir_of(input), "", 0, 0)
     let pst: list of text = []
     list_push(pst, "0")
     list_push(pst, "")
@@ -54,12 +54,38 @@ make main function {
     pst = parse_program(pst)
     let dump: text = pst[1]
     let st: list of text = new_checker_state(split_lines(dump))
+    // stage 2.2: copy the namespace member table (the parser leaves it in
+    // its state after the "%%NSTABLE" marker) beyond the dump lines
+    let tbl: whole = -1
+    let ti: whole = 0
+    while ti < list_length(pst) {
+        if pst[ti] == "%%NSTABLE" {
+            tbl = ti
+        }
+        ti = ti + 1
+    }
+    if tbl >= 0 {
+        let tj: whole = tbl + 1
+        while tj < list_length(pst) {
+            list_push(st, pst[tj])
+            tj = tj + 1
+        }
+    }
     st = check_program(st)
     st[3] = whole_to_text(wasm_flag)
     st[12] = "0"
     st[0] = "1"
     st = codegen_program(st)
-    let start: whole = 15 + parse_int(st[5]) + parse_int(st[6]) + parse_int(st[13])
+    // the emitted C starts after the dump lines AND the NSM table entries
+    let nsm_count: whole = 0
+    let qi: whole = 0
+    while qi < list_length(st) {
+        if pfx(st[qi], "NSM|") {
+            nsm_count = nsm_count + 1
+        }
+        qi = qi + 1
+    }
+    let start: whole = 16 + parse_int(st[5]) + parse_int(st[6]) + parse_int(st[13]) + nsm_count
     let out: text = ""
     let k: whole = start
     while k < list_length(st) {

@@ -63,15 +63,51 @@ make main function {                     // exactly one per program
 }
 ```
 
-- `import` merges the imported file's constants/functions into the program.
-  Import cycles and missing files are compile errors. A file imported twice
-  via different paths is merged twice and will trip duplicate-declaration
-  errors — import each file once.
+- `import "file.bsl"` merges the imported file's constants/functions/structs
+  into the program (the stage-0 merge model, unchanged). Import cycles and
+  missing files are compile errors. A file imported twice via different
+  paths is merged twice and will trip duplicate-declaration errors —
+  import each file once.
+- `import "file.bsl" as Name` (stage 2.2) loads the file under the
+  namespace `Name` instead of merging it — see *Modules* below.
 - Functions returning nothing use `-> nothing`. The `-> TYPE` annotation is
   required. `main` cannot be called.
 - Constants (stage 0/1a): `whole`/`small`/`byte`/`fraction`/`truth` only, value
   must be a literal (optionally negated or cast literal). Text and list
   constants are a later stage and are rejected today.
+
+**Modules (stage 2.2, namespaced imports):**
+
+```basalt
+import "math.bsl" as Math
+
+make main function {
+    print Math.add(20, 22)              // functions: Math.name(...)
+    let p: Math.Point = Math.origin()   // struct types: Math.Name
+    print Math.LIMIT                    // constants: Math.NAME
+}
+```
+
+- Qualified access is the *only* access: a namespaced import does **not**
+  merge the file's declarations into the global namespace, so plain
+  `add(1, 2)` after `import "math.bsl" as Math` is an error.
+- Reachable through the namespace: functions (`Math.f(...)`), structs (as
+  types `Math.Point`, literals `Math.Point { x: 1, y: 2 }`). Constants
+  are **not** reachable through a namespace yet — referencing
+  `Math.NAME` is a compile error (stage-2.2 scope: functions and
+  structs only). Struct *fields* keep their plain names
+  (`p.x`, not `p.Point.x`).
+- The namespace name must be unique per program: importing two files
+  under the same alias is a compile error (`duplicate module alias`).
+- Qualification is a single level: `Name.member` only — there is no
+  `Name.sub.member` syntax (no nested namespaces).
+- Both compilers implement this without merging: namespaced
+  declarations live in per-namespace side tables (the dump shows
+  qualified source text like `m.add(20, 22)` and `LET p:m.Point`), and
+  generated C symbols are prefixed per namespace
+  (`bsl_ns_m_fn_add`, `BasaltStruct_m_Point`, `BasaltListm_Point`) so
+  same-named declarations in different namespaces cannot collide.
+  Unknown members fail with the usual unknown-name errors.
 
 **Structs (stage 2.1):**
 
@@ -213,7 +249,9 @@ Out-of-bounds access in any of these is a runtime trap (see above).
    function that can finish without returning (if so, every branch must return).
 9. `break`/`continue` outside a loop.
 10. Missing or duplicate `make main function`; calling `main`.
-11. Import cycle or missing import file; invalid `list of list …` /
+11. Import cycle or missing import file; duplicate module alias (`import
+    … as Name` used twice); unqualified use of a namespaced import's
+    declarations; invalid `list of list …` /
     `list of nothing` types; indexing a non-list; mixing element types in a
     list literal; `list_push` on a non-variable; printing or comparing a
     list with operators; casting list values.
@@ -243,7 +281,7 @@ make main function {
 | `list of list of T` (depth ≤ 2, deep-copy on index) | ✔ stage 2.0 | deeper nesting later |
 | Text byte access + file/argv host builtins | ✔ stage 1a (native IO; wasm traps) | wasm host FS |
 | Structs/records | ✔ stage 2.1 (declare-before-use, acyclic containment) | forward refs later |
-| Imports (merge model) | ✔ | modules/namespaces stage 2 |
+| Imports (merge model) | ✔ merge + namespaced (stage 2.2) | deeper module features later |
 | Constants: scalar literals | ✔ | text constants later |
 | Native C11 backend | ✔ verified | |
 | Wasm32 MVP backend (`--wasm`) | ✔ verified in Node | browser host = same ABI |

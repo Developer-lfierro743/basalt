@@ -1,0 +1,70 @@
+{
+  "name": "basalt-lang",
+  "displayName": "Basalt Language",
+  "description": "Basalt language support for .bsl files: syntax highlighting, snippets, bracket matching, and folding. Declarative only — no runtime code.",
+  "version": "0.2.1",
+  "publisher": "Developer-lfierro743",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Developer-lfierro743/basalt"
+  },
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "basalt",
+    "bsl",
+    "language",
+    "syntax"
+  ],
+  "icon": "icons/basalt-icon.png",
+  "activationEvents": [
+    "onLanguage:basalt"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "basalt",
+        "aliases": [
+          "Basalt",
+          "basalt"
+        ],
+        "extensions": [
+          ".bsl"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/file-icon.svg",
+          "dark": "./icons/file-icon.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "basalt",
+        "scopeName": "source.basalt",
+        "path": "./syntaxes/basalt.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "basalt",
+        "path": "./snippets/basalt.json"
+      }
+    ],
+    "configuration": {
+      "title": "Basalt",
+      "properties": {
+        "basalt.compiler.path": {
+          "type": "string",
+          "default": "basaltc",
+          "description": "Path to the Basalt compiler executable (basaltc). Reserved for future tooling features; syntax highlighting works without it."
+        }
+      }
+    }
+  }
+}

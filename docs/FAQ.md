@@ -68,7 +68,7 @@ Full tour: [`examples/hello.bsl`](../examples/hello.bsl) and
 
 `whole` (i64), `small` (i32), `byte` (u8), `fraction` (f64), `truth`
 (bool), `text` (owned string), `list of T`, and `nothing` (void). No
-null — see Q11. Structs and lists of lists are planned (stage 2).
+null — see Q11. Structs and lists of lists exist (stage 2.0/2.1).
 
 ### 8. Is it fast to write in? Is it "rapid"?
 
@@ -81,7 +81,7 @@ Two meanings, both honest answers:
 - **Development speed:** for small programs and game logic, yes —
   familiar syntax, no semicolons required, errors caught at compile
   time instead of at 2 a.m. But it's a young language: no package
-  ecosystem, no structs yet, debugging is `print`. Rapid for prototypes
+  ecosystem, debugging is `print`. Rapid for prototypes
   and game logic today; not a productivity replacement for mature
   languages yet.
 
@@ -193,8 +193,8 @@ and the future. Use whichever you can build; report divergences as bugs.
 Real programs in the covered subset: command-line tools (the compiler
 tooling itself is the largest example), game logic/simulation (see
 `examples/game_loop.bsl` — fixed-timestep loop in pure Basalt),
-prototypes, and wasm logic modules. Missing ecosystem pieces (structs,
-modules, graphics hosts) limit size for now.
+prototypes, and wasm logic modules. Missing ecosystem pieces (deeper
+module features, graphics hosts) limit size for now.
 
 ### 23. Can it make games? What about Strata?
 
@@ -226,8 +226,9 @@ walk you through it), or read [`CONTRIBUTING.md`](../CONTRIBUTING.md):
 
 ### 27. What's next on the roadmap?
 
-Stage 2: lists of lists, structs, real modules — built from inside
-Basalt now that it's self-hosted. Stage 3: native Wasm-GC emitter.
+Stage 2: lists of lists, structs, and namespaced module imports —
+built from inside Basalt now that it's self-hosted (2.0–2.2 done;
+deeper module features remain). Stage 3: native Wasm-GC emitter.
 Stage 4: engine host ABI + Basalt in anger inside Strata. Details and
 exit criteria: [`docs/ROADMAP.md`](ROADMAP.md).
 
@@ -251,8 +252,9 @@ The honest friction: ownership moves. Passing a `text`, list, or struct
 to a function moves it, so code that reuses a value has to be structured
 around that (the compiler will tell you, precisely, when you get it
 wrong — see Q9/Q10). Large programs also feel the missing pieces:
-no classes, no exceptions, no package ecosystem yet (structs and nested
-lists exist; modules and FFI are staged). Day-to-day game logic and
+no classes, no exceptions, no package ecosystem yet (structs, nested
+lists, and namespaced imports exist; deeper modules and FFI are
+staged). Day-to-day game logic and
 tools: easy to type. Compiler-scale plumbing: workable, more verbose
 than Go — the self-hosted compiler in `src/bsl/` is the proof, and
 also the evidence of where the friction lives.

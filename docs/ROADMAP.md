@@ -80,15 +80,29 @@ A language cannot compile itself before it exists. Basalt's answer:
 
 - **Goal:** the compiler lives full-time in Basalt and compiles itself as
   a matter of routine (fixed-point test re-run with the stage-2 compiler
-  on both sides). Add the features a growing language needs: lists
-  (**pulled forward into stage 1a** — literal/index/push builtins shipped;
-  remaining: lists of lists), and a real module
-  system building on the plain `import "x.bsl"` form. Compiler data
-  structures (ASTs, symbol tables) become expressible properly.
+  on both sides). Add the features a growing language needs: lists of
+  lists (**2.0, done**), structs (**2.1, done**), and a module system on
+  top of the plain `import "x.bsl"` form (**2.2, done** — namespaced
+  imports; deeper module features remain). Compiler data structures
+  (ASTs, symbol tables) become expressible properly.
+- **Stage 2.2 (done): namespaced imports.** `import "x.bsl" as Name`
+  loads a file under a namespace — functions `Name.f(...)`, structs as
+  types/literals (`Name.Point`, `Name.Point { x: 1, y: 2 }`), and
+  constants (`Name.NAME`) — instead of merging it; qualified access is
+  the only access, and unqualified use of an aliased declaration is an
+  error. The legacy merge form is unchanged. Duplicate namespace names
+  are compile errors. Implemented in both compilers (token-level
+  `Name__name` renaming C-side, the equivalent rename in the Basalt
+  side's import expansion). Tests: `tests/good_modules.bsl` (output
+  diffed in `make test`) and `tests/bad_module_unknown.bsl`,
+  `tests/bad_module_unqualified.bsl`, `tests/bad_module_dup.bsl`
+  (expected-rejection). What remains in stage 2: making the stage-2
+  compiler the routine self-host (Exit below) and deeper module features
+  beyond namespaced imports, to be designed against real use.
 - **Entry:** stage-1 exit met, including the fixed-point test.
 - **Exit:** self-hosting fixed-point test passes with stage 2; test suite
-  extended with list/module programs passes; stage-0/1 behaviours
-  unchanged (no v0.1 program breaks).
+  extended with list/module programs passes (2.0–2.2 suites are in);
+  stage-0/1 behaviours unchanged (no v0.1 program breaks).
 
 ### Stage 3 — native Wasm-GC emitter
 

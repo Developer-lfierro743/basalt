@@ -6,7 +6,7 @@
 // with the C `--check` oracle (stdout "OK" or "ERROR <line>", exit
 // status) is diffed by `make test` over all good/bad/example sources.
 //
-// Checker state is one list of text with a 15-slot header:
+// Checker state is one list of text with a 16-slot header:
 //   [0] line cursor (index into the lines section)
 //   [1] result slot (type for expr_check / returns flag for stmts)
 //   [2] current function return type
@@ -17,10 +17,13 @@
 //   [9] expr text           [10] literal info   [11] root variable
 //   [12] current source line (for ERROR verdicts)
 //   [13] line count         [14] snapshot text
+//   [15] current namespace ("" outside namespaced-import bodies)
 // Sections after the header: symbols (name|type|init|moved|depth|const),
-// functions (name|ret|paramsCSV), then dump lines. All state helpers
-// take the state list and return it (move in, move out), results via
-// slot [1] — the same convention as the parser slice.
+// functions (name|ret|paramsCSV), then dump lines. Beyond the dump lines
+// rides the namespace member table ("NSM|..." records, appended by the
+// drivers from the parser's %%NSTABLE tail). All state helpers take the
+// state list and return it (move in, move out), results via slot [1] —
+// the same convention as the parser slice.
 
 import "parser.bsl"
 
@@ -185,12 +188,34 @@ make function scan_word(s: text, pos: whole) -> text {
     return text_slice(s, pos, i - pos) + "|" + whole_to_text(i)
 }
 
+// Like scan_word, but a '.' continues the word when followed by an ident
+// start — canonical namespaced struct types ("Ns.Name") scan as one word.
+make function scan_type_word(s: text, pos: whole) -> text {
+    let i: whole = pos
+    while i < text_length(s) {
+        let b: whole = byte_at(s, i)
+        if (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95 {
+            i = i + 1
+        } else if b == 46 and i + 1 < text_length(s) {
+            let nb: whole = byte_at(s, i + 1)
+            if (nb >= 97 and nb <= 122) or (nb >= 65 and nb <= 90) or nb == 95 {
+                i = i + 1
+            } else {
+                break
+            }
+        } else {
+            break
+        }
+    }
+    return text_slice(s, pos, i - pos) + "|" + whole_to_text(i)
+}
+
 make function scan_type(s: text, pos: whole) -> text {
     if pos + 8 <= text_length(s) and text_slice(s, pos, 8) == "list of " {
         let inner: text = scan_type(text_slice(s, 0, text_length(s)), pos + 8)
         return "list of " + field(text_slice(inner, 0, text_length(inner)), 0) + "|" + field(text_slice(inner, 0, text_length(inner)), 1)
     }
-    return scan_word(text_slice(s, 0, text_length(s)), pos)
+    return scan_type_word(text_slice(s, 0, text_length(s)), pos)
 }
 
 make function find_byte_from(s: text, start: whole, bytev: whole) -> whole {
@@ -302,7 +327,7 @@ make function insert_at(st: list of text, pos: whole, entry: text) -> list of te
 make function sym_add(st: list of text, name: text, ty: text, initv: whole, movedv: whole, depthv: whole, constv: whole) -> list of text {
     let ns: whole = parse_int(st[5])
     let entry: text = name + "|" + ty + "|" + whole_to_text(initv) + "|" + whole_to_text(movedv) + "|" + whole_to_text(depthv) + "|" + whole_to_text(constv)
-    st = insert_at(st, 15 + ns, entry)
+    st = insert_at(st, 16 + ns, entry)
     st[5] = whole_to_text(ns + 1)
     return st
 }
@@ -311,7 +336,7 @@ make function func_add(st: list of text, name: text, ret: text, params: text) ->
     let ns: whole = parse_int(st[5])
     let nf: whole = parse_int(st[6])
     let entry: text = name + "|" + ret + "|" + params
-    st = insert_at(st, 15 + ns + nf, entry)
+    st = insert_at(st, 16 + ns + nf, entry)
     st[6] = whole_to_text(nf + 1)
     return st
 }
@@ -320,7 +345,7 @@ make function sym_find(st: list of text, name: text) -> list of text {
     let ns: whole = parse_int(st[5])
     let i: whole = 0
     while i < ns {
-        let entry: text = st[15 + i]
+        let entry: text = st[16 + i]
         if field(text_slice(entry, 0, text_length(entry)), 0) == name {
             st[1] = whole_to_text(i)
             return st
@@ -336,7 +361,7 @@ make function func_find(st: list of text, name: text) -> list of text {
     let nf: whole = parse_int(st[6])
     let i: whole = 0
     while i < nf {
-        let entry: text = st[15 + ns + i]
+        let entry: text = st[16 + ns + i]
         if field(text_slice(entry, 0, text_length(entry)), 0) == name {
             st[1] = whole_to_text(i)
             return st
@@ -348,18 +373,18 @@ make function func_find(st: list of text, name: text) -> list of text {
 }
 
 make function sym_field(st: list of text, idx: whole, f: whole) -> list of text {
-    st[1] = field_n(st[15 + idx], f)
+    st[1] = field_n(st[16 + idx], f)
     return st
 }
 
 make function func_field(st: list of text, idx: whole, f: whole) -> list of text {
     let ns: whole = parse_int(st[5])
-    st[1] = field_n(st[15 + ns + idx], f)
+    st[1] = field_n(st[16 + ns + idx], f)
     return st
 }
 
 make function sym_set(st: list of text, idx: whole, f: whole, val: text) -> list of text {
-    let entry: text = st[15 + idx]
+    let entry: text = st[16 + idx]
     let f0: text = field_n(text_slice(entry, 0, text_length(entry)), 0)
     let f1: text = field_n(text_slice(entry, 0, text_length(entry)), 1)
     let f2: text = field_n(text_slice(entry, 0, text_length(entry)), 2)
@@ -379,12 +404,12 @@ make function sym_set(st: list of text, idx: whole, f: whole, val: text) -> list
     } else {
         f5 = val
     }
-    st[15 + idx] = f0 + "|" + f1 + "|" + f2 + "|" + f3 + "|" + f4 + "|" + f5
+    st[16 + idx] = f0 + "|" + f1 + "|" + f2 + "|" + f3 + "|" + f4 + "|" + f5
     return st
 }
 
 make function line_at(st: list of text, i: whole) -> list of text {
-    let base: whole = 15 + parse_int(st[5]) + parse_int(st[6])
+    let base: whole = 16 + parse_int(st[5]) + parse_int(st[6])
     st[1] = st[base + i]
     return st
 }
@@ -395,14 +420,14 @@ make function truncate_syms(st: list of text, keep_below: whole) -> list of text
     let nl: whole = parse_int(st[13])
     let out: list of text = []
     let j: whole = 0
-    while j < 15 {
+    while j < 16 {
         list_push(out, st[j])
         j = j + 1
     }
     let kept: whole = 0
     let i: whole = 0
     while i < ns {
-        let entry: text = st[15 + i]
+        let entry: text = st[16 + i]
         if parse_signed(field_n(text_slice(entry, 0, text_length(entry)), 4)) < keep_below {
             list_push(out, entry)
             kept = kept + 1
@@ -411,15 +436,15 @@ make function truncate_syms(st: list of text, keep_below: whole) -> list of text
     }
     let k: whole = 0
     while k < nf {
-        list_push(out, st[15 + ns + k])
+        list_push(out, st[16 + ns + k])
         k = k + 1
     }
     let m: whole = 0
     while m < nl {
-        list_push(out, st[15 + ns + nf + m])
+        list_push(out, st[16 + ns + nf + m])
         m = m + 1
     }
-    let tail_start: whole = 15 + ns + nf + nl
+    let tail_start: whole = 16 + ns + nf + nl
     let tk: whole = tail_start
     while tk < list_length(st) {
         list_push(out, st[tk])
@@ -434,7 +459,7 @@ make function snap_take(st: list of text) -> list of text {
     let snap: text = ""
     let i: whole = 0
     while i < ns {
-        let entry: text = st[15 + i]
+        let entry: text = st[16 + i]
         if i > 0 {
             snap = snap + ","
         }
@@ -910,6 +935,20 @@ make function expr_check(st: list of text, consume: whole) -> list of text {
         let name: text = field(text_slice(winfo, 0, text_length(winfo)), 0)
         let wend: whole = parse_signed(field(text_slice(winfo, 0, text_length(winfo)), 1))
         st[7] = whole_to_text(wend)
+        // stage 2.2: a namespace name followed by '.' is a qualified
+        // reference `Ns.member` (namespaces have no fields). The member
+        // then dispatches like a plain name against ns-scoped tables.
+        let cpq: whole = parse_int(st[7])
+        if cpq < n and byte_at(textv, cpq) == 46 {
+            st = ns_is_registered(st, text_slice(name, 0, text_length(name)))
+            if st[1] == "1" {
+                let minfo: text = scan_word(text_slice(textv, 0, text_length(textv)), cpq + 1)
+                let member: text = field(text_slice(minfo, 0, text_length(minfo)), 0)
+                let mend: whole = parse_signed(field(text_slice(minfo, 0, text_length(minfo)), 1))
+                name = name + "." + member
+                st[7] = whole_to_text(mend)
+            }
+        }
         let cp6: whole = parse_int(st[7])
         if name == "true" or name == "false" {
             rtype = "truth"
@@ -1020,8 +1059,21 @@ make function expr_check(st: list of text, consume: whole) -> list of text {
             }
             rtype = name
         } else {
+            if find_byte_from(text_slice(name, 0, text_length(name)), 0, 46) >= 0 {
+                // stage 2.2: constants are NOT reachable through a namespace
+                // (and neither are functions/structs used as bare values)
+                print "ERROR " + st[12]
+                exit_with(1)
+            }
             st = sym_find(st, text_slice(name, 0, text_length(name)))
             let vidx: whole = parse_signed(st[1])
+            if vidx < 0 and text_length(st[15]) > 0 {
+                // inside a namespaced import the file's own constants are in
+                // scope under their bare names
+                let nskey: text = st[15] + "." + text_slice(name, 0, text_length(name))
+                st = sym_find(st, nskey)
+                vidx = parse_signed(st[1])
+            }
             if vidx < 0 {
                 print "ERROR " + st[12]
                 exit_with(1)
@@ -1123,6 +1175,13 @@ make function check_call(st: list of text, name: text) -> list of text {
     } else if not is_len and not is_get and not is_push and not is_clone {
         st = func_find(st, text_slice(name, 0, text_length(name)))
         let fidx: whole = parse_signed(st[1])
+        if fidx < 0 and text_length(st[15]) > 0 {
+            // bare call inside a namespaced import: resolve against that
+            // namespace's functions
+            let nskey2: text = st[15] + "." + text_slice(name, 0, text_length(name))
+            st = func_find(st, nskey2)
+            fidx = parse_signed(st[1])
+        }
         if fidx < 0 {
             print "ERROR " + st[12]
             exit_with(1)
@@ -1261,7 +1320,7 @@ make function sym_dup_at_depth(st: list of text, name: text, depth: whole) -> li
     let ns: whole = parse_int(st[5])
     let i: whole = 0
     while i < ns {
-        let entry: text = st[15 + i]
+        let entry: text = st[16 + i]
         if field_n(text_slice(entry, 0, text_length(entry)), 0) == name and parse_signed(field_n(text_slice(entry, 0, text_length(entry)), 4)) == depth {
             st[1] = "1"
             return st
@@ -1787,7 +1846,50 @@ make function check_program(st: list of text) -> list of text {
     let mains: whole = 0
     let struct_lines: list of text = []
 
+    // stage 2.2 namespace member table (records ride beyond the dump lines)
+    let ns_names: list of text = []
+    let ns_lines: list of text = []
+    let ns_const_recs: list of text = []
+    let ns_func_recs: list of text = []
+    st = nsrec_count(st)
+    let nrec: whole = parse_int(st[1])
+    let ri3: whole = 0
+    while ri3 < nrec {
+        st = nsrec_at(st, ri3)
+        let rec: text = st[1]
+        let nkind: text = field_n(text_slice(rec, 0, text_length(rec)), 2)
+        if nkind == "ns" {
+            list_push(ns_names, field_n(text_slice(rec, 0, text_length(rec)), 1))
+            list_push(ns_lines, field_n(text_slice(rec, 0, text_length(rec)), 3))
+        } else if nkind == "const" {
+            list_push(ns_const_recs, field_n(text_slice(rec, 0, text_length(rec)), 1) + "|" + field_n(text_slice(rec, 0, text_length(rec)), 3))
+        } else if nkind == "func" {
+            list_push(ns_func_recs, field_n(text_slice(rec, 0, text_length(rec)), 1) + "|" + field_n(text_slice(rec, 0, text_length(rec)), 3))
+        }
+        ri3 = ri3 + 1
+    }
+    // count CONST/FUNC dump lines so the trailing ns ones can be told apart
+    // (the dump lists globals first, then namespaced decls — C dump order)
+    let total_consts: whole = 0
+    let total_funcs: whole = 0
+    let ci2: whole = 1
+    while ci2 < nl {
+        st = line_at(st, ci2)
+        let lnc: text = st[1]
+        if leading_spaces(text_slice(lnc, 0, text_length(lnc))) == 0 {
+            let tagc: text = first_word(core_line(text_slice(lnc, 0, text_length(lnc))))
+            if tagc == "CONST" {
+                total_consts = total_consts + 1
+            } else if tagc == "FUNC" {
+                total_funcs = total_funcs + 1
+            }
+        }
+        ci2 = ci2 + 1
+    }
+
     // pass 1: constants (checked in order) and function registrations
+    let const_idx: whole = 0
+    let func_idx: whole = 0
     let cur: whole = 1
     while cur < nl {
         st = line_at(st, cur)
@@ -1798,7 +1900,7 @@ make function check_program(st: list of text) -> list of text {
             st[12] = whole_to_text(src_line_of(text_slice(line, 0, text_length(line))))
             if tag == "STRUCT" {
                 let rest_s: text = text_slice(core, 7, text_length(core) - 7)
-                let winfo_s: text = scan_word(text_slice(rest_s, 0, text_length(rest_s)), 0)
+                let winfo_s: text = scan_type_word(text_slice(rest_s, 0, text_length(rest_s)), 0)
                 let sname: text = field(text_slice(winfo_s, 0, text_length(winfo_s)), 0)
                 let wend_s: whole = parse_signed(field(text_slice(winfo_s, 0, text_length(winfo_s)), 1))
                 let fields_raw: text = ""
@@ -1829,7 +1931,14 @@ make function check_program(st: list of text) -> list of text {
                     print "ERROR " + st[12]
                     exit_with(1)
                 }
-                st = sym_dup_at_depth(st, text_slice(cname, 0, text_length(cname)), 0)
+                // trailing ns consts register under their dotted ns.name key
+                let regname: text = text_slice(cname, 0, text_length(cname))
+                if const_idx >= total_consts - list_length(ns_const_recs) and list_length(ns_const_recs) > 0 {
+                    let kidx: whole = const_idx - (total_consts - list_length(ns_const_recs))
+                    let nsrec: text = ns_const_recs[kidx]
+                    regname = field_n(text_slice(nsrec, 0, text_length(nsrec)), 0) + "." + text_slice(cname, 0, text_length(cname))
+                }
+                st = sym_dup_at_depth(st, text_slice(regname, 0, text_length(regname)), 0)
                 if st[1] == "1" {
                     print "ERROR " + st[12]
                     exit_with(1)
@@ -1838,7 +1947,8 @@ make function check_program(st: list of text) -> list of text {
                 let cvt: text = st[1]
                 let clit: text = st[10]
                 st = compat(st, text_slice(cty, 0, text_length(cty)), text_slice(cvt, 0, text_length(cvt)), text_slice(clit, 0, text_length(clit)))
-                st = sym_add(st, cname, cty, 1, 0, 0, 1)
+                st = sym_add(st, regname, cty, 1, 0, 0, 1)
+                const_idx = const_idx + 1
             } else if tag == "FUNC" {
                 let rest2: text = text_slice(core, 5, text_length(core) - 5)
                 let winfo2: text = scan_word(text_slice(rest2, 0, text_length(rest2)), 0)
@@ -1870,12 +1980,20 @@ make function check_program(st: list of text) -> list of text {
                     print "ERROR " + st[12]
                     exit_with(1)
                 }
-                st = func_find(st, text_slice(fname, 0, text_length(fname)))
+                // trailing ns funcs register under their dotted ns.name key
+                let fregname: text = text_slice(fname, 0, text_length(fname))
+                if func_idx >= total_funcs - list_length(ns_func_recs) and list_length(ns_func_recs) > 0 {
+                    let fkidx: whole = func_idx - (total_funcs - list_length(ns_func_recs))
+                    let fnsrec: text = ns_func_recs[fkidx]
+                    fregname = field_n(text_slice(fnsrec, 0, text_length(fnsrec)), 0) + "." + text_slice(fname, 0, text_length(fname))
+                }
+                st = func_find(st, text_slice(fregname, 0, text_length(fregname)))
                 if parse_signed(st[1]) >= 0 {
                     print "ERROR " + st[12]
                     exit_with(1)
                 }
-                st = func_add(st, fname, fret, params_csv)
+                st = func_add(st, fregname, fret, params_csv)
+                func_idx = func_idx + 1
             } else if tag == "MAIN" {
                 mains = mains + 1
                 if mains > 1 {
@@ -1886,6 +2004,25 @@ make function check_program(st: list of text) -> list of text {
         }
         cur = cur + 1
         st[0] = whole_to_text(cur)
+    }
+    // a namespace name must not shadow a global function or struct
+    let nhi: whole = 0
+    while nhi < list_length(ns_names) {
+        let nn: text = ns_names[nhi]
+        let collision: truth = false
+        st = func_find(st, text_slice(nn, 0, text_length(nn)))
+        if parse_signed(st[1]) >= 0 {
+            collision = true
+        }
+        st = sym_find(st, "struct:" + text_slice(nn, 0, text_length(nn)))
+        if parse_signed(st[1]) >= 0 {
+            collision = true
+        }
+        if collision {
+            print "ERROR " + ns_lines[nhi]
+            exit_with(1)
+        }
+        nhi = nhi + 1
     }
     if mains == 0 {
         print "ERROR 1"
@@ -2002,6 +2139,7 @@ make function check_program(st: list of text) -> list of text {
     // pass 2: check bodies
     cur = 1
     st[0] = "1"
+    let func_idx2: whole = 0
     while cur < nl {
         st = line_at(st, cur)
         let line2: text = st[1]
@@ -2022,6 +2160,14 @@ make function check_program(st: list of text) -> list of text {
                 let retinfo2: text = scan_type(text_slice(core2, 0, text_length(core2)), pclose2 + 5)
                 let fret2: text = field(text_slice(retinfo2, 0, text_length(retinfo2)), 0)
                 let header_line: whole = parse_signed(st[12])
+                // trailing ns funcs are checked inside their namespace
+                st[15] = ""
+                if func_idx2 >= total_funcs - list_length(ns_func_recs) and list_length(ns_func_recs) > 0 {
+                    let fkidx2: whole = func_idx2 - (total_funcs - list_length(ns_func_recs))
+                    let frec: text = ns_func_recs[fkidx2]
+                    st[15] = field_n(text_slice(frec, 0, text_length(frec)), 0)
+                }
+                func_idx2 = func_idx2 + 1
                 st[2] = text_slice(fret2, 0, text_length(fret2))
                 st[4] = "1"
                 let pp3: whole = 0
@@ -2063,9 +2209,11 @@ make function check_program(st: list of text) -> list of text {
                 st = truncate_syms(st, 1)
                 st[4] = "0"
                 st[2] = "nothing"
+                st[15] = ""
                 cur = parse_int(st[0])
             } else if tag2 == "MAIN" {
                 handled = true
+                st[15] = ""
                 st[2] = "nothing"
                 st[4] = "2"
                 st[0] = whole_to_text(cur + 1)
@@ -2080,6 +2228,49 @@ make function check_program(st: list of text) -> list of text {
             st[0] = whole_to_text(cur)
         }
     }
+    return st
+}
+
+// ---- namespace member table (stage 2.2) ----
+// The records ("NSM|<ns>|<kind>|..." with kind ns|const|func) ride beyond
+// the dump lines (index >= st[13]); the drivers append them from the
+// parser's %%NSTABLE tail in dump order.
+make function nsrec_count(st: list of text) -> list of text {
+    let start: whole = 16 + parse_int(st[5]) + parse_int(st[6]) + parse_int(st[13])
+    let n: whole = 0
+    let i: whole = start
+    while i < list_length(st) {
+        if pfx(st[i], "NSM|") {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    st[1] = whole_to_text(n)
+    return st
+}
+
+make function nsrec_at(st: list of text, i: whole) -> list of text {
+    let ridx: whole = parse_int(st[13]) + i
+    st = line_at(st, ridx)
+    return st
+}
+
+// Is `name` a namespace imported by this program?
+make function ns_is_registered(st: list of text, name: text) -> list of text {
+    let total: whole = 0
+    st = nsrec_count(st)
+    total = parse_int(st[1])
+    let i: whole = 0
+    while i < total {
+        st = nsrec_at(st, i)
+        let rec: text = st[1]
+        if field_n(text_slice(rec, 0, text_length(rec)), 2) == "ns" and field_n(text_slice(rec, 0, text_length(rec)), 1) == name {
+            st[1] = "1"
+            return st
+        }
+        i = i + 1
+    }
+    st[1] = "0"
     return st
 }
 
@@ -2116,6 +2307,7 @@ make function new_checker_state(lines: list of text) -> list of text {
     list_push(st, "")
     list_push(st, "1")
     list_push(st, whole_to_text(list_length(lines)))
+    list_push(st, "")
     list_push(st, "")
     let li: whole = 0
     while li < list_length(lines) {

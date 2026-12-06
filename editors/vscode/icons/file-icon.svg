@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- Basalt file icon: dark grey faceted rock -->
+  <polygon points="8,1.2 12.6,4.4 14.2,8.6 11.6,13.6 4.2,13.9 1.8,8.7 3.4,4.1" fill="#2e3440"/>
+  <polygon points="8,1.2 12.6,4.4 8,7.6" fill="#4c566a"/>
+  <polygon points="8,1.2 8,7.6 3.4,4.1" fill="#434c5e"/>
+  <polygon points="12.6,4.4 14.2,8.6 9.6,9.1" fill="#3b4252"/>
+  <polygon points="3.4,4.1 8,7.6 5.6,9.6 1.8,8.7" fill="#3b4252"/>
+  <polygon points="14.2,8.6 11.6,13.6 7.2,10.6 9.6,9.1" fill="#2e3440"/>
+  <polygon points="1.8,8.7 5.6,9.6 4.2,13.9" fill="#434c5e"/>
+  <polygon points="5.6,9.6 11.6,13.6 4.2,13.9" fill="#2b303b"/>
+  <polygon points="8,7.6 9.6,9.1 7.2,10.6 5.6,9.6" fill="#535d75"/>
+</svg>

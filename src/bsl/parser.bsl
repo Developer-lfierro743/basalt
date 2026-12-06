@@ -23,9 +23,16 @@
 //   expressions inline: literals raw, (a + b), (not a), (-a),
 //   (a as type), f(a, b), [a, b], xs[i], grouped exprs transparent.
 //
-// Slice limitations (honest): `import` is rejected (no module merging
-// in this slice — parity sources avoid imports); diagnostics print to
-// stdout (no stderr builtin yet) with exit status 1 on any error, so
+// Imports are expanded before parsing (expand_imports below): legacy
+// `import "f.bsl"` splices the file's tokens in (merge model), and
+// stage-2.2 `import "f.bsl" as Ns` parks the file's tokens in a region
+// after the main EOF (markers "%%NSBEGIN:<ns>|<line>" / "%%NSEND") which
+// parse_program parses separately: namespaced struct types get their
+// canonical "Ns.Name" spelling, qualified refs `Ns.member` keep their
+// source text, and the dump stays byte-identical to the C compiler's
+// --ast. A "%%NSM|..." member table (after a "%%NSTABLE" marker) carries
+// the namespace names to the checker/codegen drivers. Diagnostics print
+// to stdout (no stderr builtin yet) with exit status 1 on any error, so
 // the harness checks exit codes for invalid inputs, not message text.
 
 import "lexer.bsl"
@@ -156,10 +163,9 @@ make function dir_of(path: text) -> text {
     return text_slice(path, 0, slash + 1)
 }
 
-// Splices imported files' tokens in place of each `import "path"` pair,
-// recursively. depth guards import cycles (limit 16, slice limitation:
-// the C compiler detects exact cycles; deep chains >16 are rejected
-// here). The imported EOF token is dropped; the outer EOF remains.
+// Membership test for the seen-set of already-expanded import paths
+// (unit-separator-separated). The imported EOF token is dropped by
+// expand_imports; the outer EOF remains.
 make function seen_contains(seen: text, path: text) -> truth {
     let start: whole = 0
     let i: whole = 0
@@ -175,39 +181,165 @@ make function seen_contains(seen: text, path: text) -> truth {
     return false
 }
 
-make function expand_imports(toks: list of text, dir: text, seen: text, depth: whole) -> list of text {
+// Stage-2.2 namespaced imports (`import "f.bsl" as Ns`): the imported
+// file's tokens are NOT spliced into the main stream. Instead they are
+// appended after the main EOF, wrapped in marker entries, and
+// parse_program parses them as a separate namespace region (dumping the
+// declarations with canonical `Ns.Name` struct types, exactly like the C
+// compiler's --ast dump). A table of namespace members ("%%NSM|..." lines)
+// is appended after a "%%NSTABLE" marker for the checker/codegen drivers.
+//
+//   import "path.bsl"        — legacy merge: spliced as in stage 0.
+//   import "path.bsl" as Ns  — namespaced region; duplicate namespace
+//                              names and namespaced imports nested inside
+//                              a namespaced import are compile errors.
+// `nsd` counts how many namespaced imports we are inside (0 = top-level
+// file); `depth` guards runaway nesting; `seen` (unit-separator-separated
+// file paths) detects import cycles.
+make function expand_imports(toks: list of text, dir: text, seen: text, nsd: whole, depth: whole) -> list of text {
     if depth > 16 {
         print "error: import cycle or nesting too deep"
         exit_with(1)
     }
     let out: list of text = []
+    let regions: list of text = []
+    let aliases: list of text = []
     let i: whole = 0
     while i < list_length(toks) {
         let tok: text = toks[i]
-        if tok_kind(text_slice(tok, 0, text_length(tok))) == 17 and i + 1 < list_length(toks) {
+        let tk: whole = tok_kind(text_slice(tok, 0, text_length(tok)))
+        if tk == 17 and i + 1 < list_length(toks) {
             let ipath: text = tok_text(toks[i + 1])
+            let ialias: text = ""
+            let advn: whole = 2
+            if i + 2 < list_length(toks) and tok_kind(toks[i + 2]) == 21 {
+                if i + 3 < list_length(toks) and tok_kind(toks[i + 3]) == 1 {
+                    ialias = tok_text(toks[i + 3])
+                    advn = 4
+                } else {
+                    print "error: expected a module alias name after 'as'"
+                    exit_with(1)
+                }
+            }
+            if ialias != "" {
+                let dup: truth = false
+                let ai: whole = 0
+                while ai < list_length(aliases) {
+                    if aliases[ai] == ialias {
+                        dup = true
+                    }
+                    ai = ai + 1
+                }
+                if dup {
+                    print "ERROR " + whole_to_text(tok_line(toks[i + 1]))
+                    exit_with(1)
+                }
+                if nsd > 0 {
+                    print "ERROR " + whole_to_text(tok_line(toks[i + 3]))
+                    exit_with(1)
+                }
+                list_push(aliases, text_slice(ialias, 0, text_length(ialias)))
+            }
             let full: text = text_slice(dir, 0, text_length(dir)) + ipath
             if seen_contains(text_slice(seen, 0, text_length(seen)), text_slice(full, 0, text_length(full))) {
                 print "error: import cycle detected"
                 exit_with(1)
             }
             let newseen: text = text_slice(seen, 0, text_length(seen)) + text_slice(full, 0, text_length(full)) + text_of_byte(31)
-            let subsrc: text = read_file(full)
-            let subdir: text = dir_of(full)
-            let subtoks: list of text = tokenize(subsrc)
-            let expanded: list of text = expand_imports(subtoks, subdir, text_slice(newseen, 0, text_length(newseen)), depth + 1)
-            let j: whole = 0
-            while j < list_length(expanded) - 1 {
-                list_push(out, expanded[j])
-                j = j + 1
+            let subtoks: list of text = tokenize(read_file(full))
+            let subnsd: whole = nsd
+            if ialias != "" {
+                subnsd = nsd + 1
             }
-            i = i + 2
+            let expanded: list of text = expand_imports(subtoks, dir_of(full), text_slice(newseen, 0, text_length(newseen)), subnsd, depth + 1)
+            if ialias != "" {
+                // Namespaced: park the region (it is appended after the main
+                // EOF below). The trailing EOF of the sub-file is dropped.
+                // The alias token's line rides along for diagnostics.
+                list_push(regions, "%%NSBEGIN:" + text_slice(ialias, 0, text_length(ialias)) + "|" + whole_to_text(tok_line(toks[i + 3])))
+                let j: whole = 0
+                while j < list_length(expanded) - 1 {
+                    list_push(regions, expanded[j])
+                    j = j + 1
+                }
+                list_push(regions, "%%NSEND")
+            } else {
+                let j2: whole = 0
+                while j2 < list_length(expanded) - 1 {
+                    list_push(out, expanded[j2])
+                    j2 = j2 + 1
+                }
+            }
+            i = i + advn
         } else {
             list_push(out, tok)
             i = i + 1
         }
     }
+    let k: whole = 0
+    while k < list_length(regions) {
+        list_push(out, regions[k])
+        k = k + 1
+    }
     return out
+}
+
+// First index of bytev in s at or after `start`, or -1 (parser-local copy
+// of the checker's find_byte_from).
+make function find_byte(s: text, start: whole, bytev: whole) -> whole {
+    let i: whole = start
+    while i < text_length(s) {
+        if byte_at(s, i) == bytev {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+make function pfx(s: text, prefix: text) -> truth {
+    if text_length(prefix) > text_length(s) {
+        return false
+    }
+    let i: whole = 0
+    while i < text_length(prefix) {
+        if byte_at(s, i) != byte_at(prefix, i) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+// Is `name` a namespace imported by this program? Registered by
+// parse_program's pre-scan as "%%NSALIAS:<name>" entries after the EOF.
+make function is_known_ns(st: list of text, name: text) -> list of text {
+    let want: text = "%%NSALIAS:" + text_slice(name, 0, text_length(name))
+    let i: whole = 2
+    while i < list_length(st) {
+        if st[i] == want {
+            st[1] = "1"
+            return st
+        }
+        i = i + 1
+    }
+    st[1] = "0"
+    return st
+}
+
+// The namespace currently being parsed ("" = the top-level file). Kept in
+// the "%%NSCUR:<ns>" tail entry, updated by parse_program.
+make function cur_ns_of(st: list of text) -> list of text {
+    let i: whole = 2
+    while i < list_length(st) {
+        if pfx(st[i], "%%NSCUR:") {
+            st[1] = text_slice(st[i], 8, text_length(st[i]) - 8)
+            return st
+        }
+        i = i + 1
+    }
+    st[1] = ""
+    return st
 }
 
 make function is_struct_name(st: list of text, name: text) -> list of text {
@@ -255,6 +387,38 @@ make function parse_type(st: list of text) -> list of text {
         st = is_struct_name(st, text_slice(word, 0, text_length(word)))
         if st[1] == "1" {
             ok = true
+        }
+    }
+    if not ok {
+        // stage 2.2: qualified type `Ns.Member` against a namespaced import
+        let pc: whole = parse_int(st[0])
+        if tok_kind(st[pc + 3]) == 49 and pc + 3 < list_length(st) - 2 and tok_kind(st[pc + 4]) == 1 {
+            st = is_known_ns(st, text_slice(word, 0, text_length(word)))
+            if st[1] == "1" {
+                let qname: text = text_slice(word, 0, text_length(word)) + "." + tok_text(text_slice(st[pc + 4], 0, text_length(st[pc + 4])))
+                st = is_struct_name(st, text_slice(qname, 0, text_length(qname)))
+                if st[1] == "1" {
+                    st = adv(st)
+                    st = adv(st)
+                    st = adv(st)
+                    st[1] = qname
+                    return st
+                }
+                print "error: namespace '" + text_slice(word, 0, text_length(word)) + "' has no struct '" + tok_text(st[pc + 4]) + "' at " + whole_to_text(tok_line(st[pc + 2])) + ":" + whole_to_text(tok_col(st[pc + 2]))
+                exit_with(1)
+            }
+        }
+        // inside a namespaced import, the file's own structs are used bare
+        st = cur_ns_of(st)
+        let cns: text = st[1]
+        if cns != "" {
+            let canon: text = cns + "." + text_slice(word, 0, text_length(word))
+            st = is_struct_name(st, text_slice(canon, 0, text_length(canon)))
+            if st[1] == "1" {
+                st = adv(st)
+                st[1] = canon
+                return st
+            }
         }
     }
     if not ok {
@@ -311,12 +475,38 @@ make function parse_primary(st: list of text) -> list of text {
     } else if ck == 1 {
         res = tok_text(st[p + 2])
         st = adv(st)
+        // stage 2.2: qualified `Ns.member` (call, struct literal, or value)
+        // — the dump keeps the qualified source text, exactly like the C
+        // compiler. Post-dot idents (field access) never take this path.
+        let pcq: whole = parse_int(st[0])
+        if tok_kind(st[pcq + 2]) == 49 and pcq + 2 < list_length(st) - 2 and tok_kind(st[pcq + 3]) == 1 {
+            st = is_known_ns(st, text_slice(res, 0, text_length(res)))
+            if st[1] == "1" {
+                res = res + "." + tok_text(st[pcq + 3])
+                st = adv(st)
+                st = adv(st)
+            }
+        }
         let pc: whole = parse_int(st[0])
         let isstruct: truth = false
         if tok_kind(st[pc + 2]) == 28 {
             st = is_struct_name(st, text_slice(res, 0, text_length(res)))
             if st[1] == "1" {
                 isstruct = true
+            }
+            if not isstruct {
+                // inside a namespaced import, bare struct literals are
+                // dumped with their canonical ns.Name
+                st = cur_ns_of(st)
+                let cns2: text = st[1]
+                if cns2 != "" {
+                    let canon2: text = cns2 + "." + text_slice(res, 0, text_length(res))
+                    st = is_struct_name(st, text_slice(canon2, 0, text_length(canon2)))
+                    if st[1] == "1" {
+                        res = canon2
+                        isstruct = true
+                    }
+                }
             }
         }
         if isstruct {
@@ -724,11 +914,173 @@ make function parse_block(st: list of text, ind: whole) -> list of text {
     return st
 }
 
+// Parses `struct Name { fields }` from the cursor. Dumps the STRUCT line
+// (name prefixed with `prefix`, i.e. the canonical "Ns.Name" for
+// namespaced regions) into st[1] and registers the (prefixed) name in the
+// struct-name registry after the EOF token.
+make function parse_struct_decl(st: list of text, prefix: text) -> list of text {
+    st = adv(st)
+    st = adv(st)
+    let psn: whole = parse_int(st[0])
+    let sname: text = tok_text(st[psn + 2])
+    let sline: whole = tok_line(st[psn + 2])
+    let scol: whole = tok_col(st[psn + 2])
+    st = adv(st)
+    st = expect_kind(st, 28, "'{' to start the struct fields")
+    let fields: text = ""
+    let firstf: truth = true
+    while true {
+        let pf2: whole = parse_int(st[0])
+        let fk: whole = tok_kind(st[pf2 + 2])
+        if fk == 29 or fk == 0 {
+            break
+        }
+        let fname: text = tok_text(st[pf2 + 2])
+        st = adv(st)
+        st = expect_kind(st, 33, "':' and a type for the struct field")
+        st = parse_type(st)
+        let fty: text = st[1]
+        if not firstf {
+            fields = fields + ","
+        }
+        firstf = false
+        fields = fields + fname + ":" + fty
+        let pc2: whole = parse_int(st[0])
+        if tok_kind(st[pc2 + 2]) == 32 {
+            st = adv(st)
+        }
+    }
+    st = expect_kind(st, 29, "'}' to close the struct fields")
+    let canon: text = text_slice(prefix, 0, text_length(prefix)) + text_slice(sname, 0, text_length(sname))
+    st[1] = "\nSTRUCT " + text_slice(canon, 0, text_length(canon)) + " " + fields + " @" + whole_to_text(sline) + ":" + whole_to_text(scol)
+    list_push(st, canon)
+    return st
+}
+
+// Parses `constant Name: ty = literal`; dumps the CONST line into st[1].
+make function parse_const_decl(st: list of text, prefix: text) -> list of text {
+    st = adv(st)
+    st = adv(st)
+    let pn: whole = parse_int(st[0])
+    let cname: text = tok_text(st[pn + 2])
+    let cline: whole = tok_line(st[pn + 2])
+    let ccol: whole = tok_col(st[pn + 2])
+    st = adv(st)
+    st = expect_kind(st, 33, "':' and a type for the constant")
+    st = parse_type(st)
+    let cty: text = st[1]
+    st = expect_kind(st, 35, "'=' and a literal value for the constant")
+    st = parse_expr(st)
+    let cval: text = st[1]
+    st[1] = "\nCONST " + prefix + cname + " " + cty + " " + cval + " @" + whole_to_text(cline) + ":" + whole_to_text(ccol)
+    return st
+}
+
+// Parses `function Name(params) -> ret { body }`; dumps the FUNC line and
+// body into st[1].
+make function parse_func_decl(st: list of text, prefix: text) -> list of text {
+    st = adv(st)
+    st = adv(st)
+    let pf: whole = parse_int(st[0])
+    let fname: text = tok_text(st[pf + 2])
+    let fline: whole = tok_line(st[pf + 2])
+    let fcol: whole = tok_col(st[pf + 2])
+    st = adv(st)
+    st = expect_kind(st, 26, "'(' before the parameter list")
+    let params: text = ""
+    let first: truth = true
+    let pp2: whole = parse_int(st[0])
+    while tok_kind(st[pp2 + 2]) != 27 {
+        let pnm: whole = parse_int(st[0])
+        let pname: text = tok_text(st[pnm + 2])
+        st = adv(st)
+        st = expect_kind(st, 33, "':' and a type for the parameter")
+        st = parse_type(st)
+        let pty: text = st[1]
+        if not first {
+            params = params + ", "
+        }
+        first = false
+        params = params + pname + ":" + pty
+        let pcm: whole = parse_int(st[0])
+        if tok_kind(st[pcm + 2]) == 32 {
+            st = adv(st)
+        } else {
+            break
+        }
+        pp2 = parse_int(st[0])
+    }
+    st = expect_kind(st, 27, "')' after the parameter list")
+    st = expect_kind(st, 47, "'->' and a return type")
+    st = parse_type(st)
+    let ret: text = st[1]
+    st = parse_block(st, 0)
+    let fbody: text = st[1]
+    let line: text = "\nFUNC " + prefix + fname + " (" + params + ") -> " + ret + " @" + whole_to_text(fline) + ":" + whole_to_text(fcol)
+    if fbody != "" {
+        line = line + "\n" + fbody
+    }
+    st[1] = line
+    return st
+}
+
+// Skips a `main function { ... }` body inside a namespaced import (the C
+// parser rejects it; the body is still consumed so parsing stays in sync
+// and the checker reports the missing entry point).
+make function skip_main_decl(st: list of text) -> list of text {
+    st = adv(st)
+    st = adv(st)
+    st = expect_kind(st, 6, "'function' after 'make main'")
+    st = parse_block(st, 0)
+    st[1] = ""
+    return st
+}
+
 make function parse_program(st: list of text) -> list of text {
     let out: text = "PROGRAM"
     let sout: text = ""
     let cout: text = ""
     let fout: text = ""
+    // Pre-scan the namespace regions parked after the main EOF: register
+    // each alias ("%%NSALIAS:") and the region's own struct names under
+    // their canonical "Ns.Name", so qualified refs and struct literals in
+    // the main file resolve while it is parsed.
+    let eofi: whole = -1
+    let si: whole = 2
+    while si < list_length(st) {
+        if tok_kind(st[si]) == 0 {
+            eofi = si
+            break
+        }
+        si = si + 1
+    }
+    list_push(st, "%%NSCUR:")
+    let nsc: whole = list_length(st) - 1
+    if eofi >= 0 {
+        let ri: whole = eofi + 1
+        while ri < list_length(st) {
+            if pfx(st[ri], "%%NSBEGIN:") {
+                // marker format: "%%NSBEGIN:<ns>|<alias-line>" (the line is
+                // always present — expand_imports writes it unconditionally)
+                let spec: text = text_slice(st[ri], 10, text_length(st[ri]) - 10)
+                let bar: whole = find_byte(text_slice(spec, 0, text_length(spec)), 0, 124)
+                let rns: text = text_slice(spec, 0, bar)
+                list_push(st, "%%NSALIAS:" + text_slice(rns, 0, text_length(rns)))
+                let rj: whole = ri + 1
+                while rj < list_length(st) and st[rj] != "%%NSEND" {
+                    if tok_kind(st[rj]) == 5 and rj + 2 < list_length(st) {
+                        if tok_kind(st[rj + 1]) == 48 and tok_kind(st[rj + 2]) == 1 {
+                            list_push(st, text_slice(rns, 0, text_length(rns)) + "." + tok_text(st[rj + 2]))
+                        }
+                    }
+                    rj = rj + 1
+                }
+                ri = rj
+            } else {
+                ri = ri + 1
+            }
+        }
+    }
     while true {
         let p: whole = parse_int(st[0])
         let k: whole = tok_kind(st[p + 2])
@@ -743,60 +1095,18 @@ make function parse_program(st: list of text) -> list of text {
             print "error: expected 'make' at top level at " + whole_to_text(tok_line(st[p + 2])) + ":" + whole_to_text(tok_col(st[p + 2]))
             exit_with(1)
         }
-        st = adv(st)
-        let pw: whole = parse_int(st[0])
+        let pw: whole = parse_int(st[0]) + 1
         let wk: whole = tok_kind(st[pw + 2])
         if wk == 48 {
-            st = adv(st)
-            let psn: whole = parse_int(st[0])
-            let sname: text = tok_text(st[psn + 2])
-            let sline: whole = tok_line(st[psn + 2])
-            let scol: whole = tok_col(st[psn + 2])
-            st = adv(st)
-            st = expect_kind(st, 28, "'{' to start the struct fields")
-            let fields: text = ""
-            let firstf: truth = true
-            while true {
-                let pf2: whole = parse_int(st[0])
-                let fk: whole = tok_kind(st[pf2 + 2])
-                if fk == 29 or fk == 0 {
-                    break
-                }
-                let fname: text = tok_text(st[pf2 + 2])
-                st = adv(st)
-                st = expect_kind(st, 33, "':' and a type for the struct field")
-                st = parse_type(st)
-                let fty: text = st[1]
-                if not firstf {
-                    fields = fields + ","
-                }
-                firstf = false
-                fields = fields + fname + ":" + fty
-                let pc2: whole = parse_int(st[0])
-                if tok_kind(st[pc2 + 2]) == 32 {
-                    st = adv(st)
-                }
-            }
-            st = expect_kind(st, 29, "'}' to close the struct fields")
-            sout = sout + "\nSTRUCT " + text_slice(sname, 0, text_length(sname)) + " " + fields + " @" + whole_to_text(sline) + ":" + whole_to_text(scol)
-            list_push(st, sname)
+            st = parse_struct_decl(st, "")
+            sout = sout + st[1]
         } else if wk == 8 {
-            st = adv(st)
-            let pn: whole = parse_int(st[0])
-            let cname: text = tok_text(st[pn + 2])
-            let cline: whole = tok_line(st[pn + 2])
-            let ccol: whole = tok_col(st[pn + 2])
-            st = adv(st)
-            st = expect_kind(st, 33, "':' and a type for the constant")
-            st = parse_type(st)
-            let cty: text = st[1]
-            st = expect_kind(st, 35, "'=' and a literal value for the constant")
-            st = parse_expr(st)
-            let cval: text = st[1]
-            cout = cout + "\nCONST " + cname + " " + cty + " " + cval + " @" + whole_to_text(cline) + ":" + whole_to_text(ccol)
+            st = parse_const_decl(st, "")
+            cout = cout + st[1]
         } else if wk == 7 {
             let mline: whole = tok_line(st[pw + 2])
             let mcol: whole = tok_col(st[pw + 2])
+            st = adv(st)
             st = adv(st)
             st = expect_kind(st, 6, "'function' after 'make main'")
             st = parse_block(st, 0)
@@ -806,50 +1116,80 @@ make function parse_program(st: list of text) -> list of text {
                 fout = fout + "\n" + mbody
             }
         } else if wk == 6 {
-            st = adv(st)
-            let pf: whole = parse_int(st[0])
-            let fname: text = tok_text(st[pf + 2])
-            let fline: whole = tok_line(st[pf + 2])
-            let fcol: whole = tok_col(st[pf + 2])
-            st = adv(st)
-            st = expect_kind(st, 26, "'(' before the parameter list")
-            let params: text = ""
-            let first: truth = true
-            let pp2: whole = parse_int(st[0])
-            while tok_kind(st[pp2 + 2]) != 27 {
-                let pnm: whole = parse_int(st[0])
-                let pname: text = tok_text(st[pnm + 2])
-                st = adv(st)
-                st = expect_kind(st, 33, "':' and a type for the parameter")
-                st = parse_type(st)
-                let pty: text = st[1]
-                if not first {
-                    params = params + ", "
-                }
-                first = false
-                params = params + pname + ":" + pty
-                let pcm: whole = parse_int(st[0])
-                if tok_kind(st[pcm + 2]) == 32 {
-                    st = adv(st)
-                } else {
-                    break
-                }
-                pp2 = parse_int(st[0])
-            }
-            st = expect_kind(st, 27, "')' after the parameter list")
-            st = expect_kind(st, 47, "'->' and a return type")
-            st = parse_type(st)
-            let ret: text = st[1]
-            st = parse_block(st, 0)
-            let fbody: text = st[1]
-            fout = fout + "\nFUNC " + fname + " (" + params + ") -> " + ret + " @" + whole_to_text(fline) + ":" + whole_to_text(fcol)
-            if fbody != "" {
-                fout = fout + "\n" + fbody
-            }
+            st = parse_func_decl(st, "")
+            fout = fout + st[1]
         } else {
             print "error: expected 'constant', 'function', or 'main' after 'make'"
             exit_with(1)
         }
+    }
+    // Namespace regions (stage 2.2): dump their structs into the STRUCT
+    // group, consts into the CONST group, and functions after all of the
+    // main file's functions — the exact --ast layout of the C compiler.
+    // A "%%NSM|..." member table is built for the checker/codegen drivers.
+    let nsm: list of text = []
+    if eofi >= 0 {
+        let ri2: whole = eofi + 1
+        while ri2 < list_length(st) {
+            if pfx(st[ri2], "%%NSBEGIN:") {
+                // marker format: "%%NSBEGIN:<ns>|<alias-line>"
+                let spec2: text = text_slice(st[ri2], 10, text_length(st[ri2]) - 10)
+                let bar2: whole = find_byte(text_slice(spec2, 0, text_length(spec2)), 0, 124)
+                let rns2: text = text_slice(spec2, 0, bar2)
+                let aline: whole = parse_int(text_slice(spec2, bar2 + 1, text_length(spec2) - (bar2 + 1)))
+                st[nsc] = "%%NSCUR:" + text_slice(rns2, 0, text_length(rns2))
+                list_push(nsm, "NSM|" + text_slice(rns2, 0, text_length(rns2)) + "|ns|" + whole_to_text(aline))
+                let rstart: whole = ri2 + 1
+                let rend: whole = rstart
+                let rj2: whole = rstart
+                while rj2 < list_length(st) and st[rj2] != "%%NSEND" {
+                    rj2 = rj2 + 1
+                }
+                rend = rj2
+                st[0] = whole_to_text(rstart - 2)
+                while parse_int(st[0]) + 2 < rend {
+                    let tk5: whole = tok_kind(st[parse_int(st[0]) + 2])
+                    if tk5 != 5 {
+                        print "error: expected 'make' at top level at " + whole_to_text(tok_line(st[parse_int(st[0]) + 2])) + ":" + whole_to_text(tok_col(st[parse_int(st[0]) + 2]))
+                        exit_with(1)
+                    }
+                    let wk5: whole = tok_kind(st[parse_int(st[0]) + 3])
+                    if wk5 == 48 {
+                        st = parse_struct_decl(st, text_slice(rns2, 0, text_length(rns2)) + ".")
+                        sout = sout + st[1]
+                    } else if wk5 == 8 {
+                        let rcn: whole = parse_int(st[0])
+                        let cnametok: text = tok_text(st[rcn + 4])
+                        st = parse_const_decl(st, "")
+                        cout = cout + st[1]
+                        list_push(nsm, "NSM|" + text_slice(rns2, 0, text_length(rns2)) + "|const|" + cnametok)
+                    } else if wk5 == 6 {
+                        let rfn: whole = parse_int(st[0])
+                        let fnametok: text = tok_text(st[rfn + 4])
+                        st = parse_func_decl(st, "")
+                        fout = fout + st[1]
+                        list_push(nsm, "NSM|" + text_slice(rns2, 0, text_length(rns2)) + "|func|" + fnametok)
+                    } else if wk5 == 7 {
+                        st = skip_main_decl(st)
+                    } else {
+                        print "error: expected 'constant', 'function', or 'main' after 'make'"
+                        exit_with(1)
+                    }
+                }
+                st[nsc] = "%%NSCUR:"
+                ri2 = rend + 1
+            } else {
+                ri2 = ri2 + 1
+            }
+        }
+    }
+    // Namespace member table for the checker/codegen drivers (read from
+    // state positions at and beyond the dump-line count).
+    list_push(st, "%%NSTABLE")
+    let ti: whole = 0
+    while ti < list_length(nsm) {
+        list_push(st, nsm[ti])
+        ti = ti + 1
     }
     st[1] = out + sout + cout + fout
     return st

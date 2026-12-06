@@ -4,7 +4,7 @@
 // state list is the codegen state too, with two slots repurposed after
 // checking: [3] = wasm flag, [12] = temp counter. Emitted C lines are
 // appended to the same list after the dump-lines section
-// (emit section start = 15 + nSyms + nFuncs + nLines).
+// (emit section start = 16 + nSyms + nFuncs + nLines).
 //
 // gen_expr_dump results: slot[1] = "<type>|<C expression text>",
 // slot[10] = literal info, slot[11] = root variable name, "" if none,
@@ -105,9 +105,27 @@ make function cap_word(e: text) -> text {
         return "Truth"
     }
     if e != "text" {
-        return e
+        return c_tag(e)
     }
     return "Text"
+}
+
+// C tag for a (possibly namespaced) struct name: the canonical "Ns.Name"
+// becomes BasaltStruct_Ns_Name / basalt_struct_Ns_Name (dot → underscore),
+// matching the C compiler's c_struct_tag.
+make function c_tag(name: text) -> text {
+    let out: text = ""
+    let i: whole = 0
+    while i < text_length(name) {
+        let b: whole = byte_at(name, i)
+        if b == 46 {
+            out = out + "_"
+        } else {
+            out = out + text_of_byte(b)
+        }
+        i = i + 1
+    }
+    return out
 }
 
 make function c_type_of(ty: text) -> text {
@@ -120,7 +138,7 @@ make function c_type_of(ty: text) -> text {
         return "BasaltList" + cap_word(text_slice(e, 0, text_length(e)))
     }
     if ty != "whole" and ty != "small" and ty != "byte" and ty != "fraction" and ty != "truth" and ty != "text" and ty != "nothing" {
-        return "BasaltStruct_" + ty
+        return "BasaltStruct_" + c_tag(ty)
     }
     if ty == "whole" {
         return "int64_t"
@@ -160,7 +178,7 @@ make function cg_find_local(st: list of text, name: text) -> list of text {
     let found: whole = -1
     let i: whole = 0
     while i < ns {
-        let entry: text = st[15 + i]
+        let entry: text = st[16 + i]
         if field_n(text_slice(entry, 0, text_length(entry)), 0) == name and parse_signed(field_n(text_slice(entry, 0, text_length(entry)), 4)) >= 1 {
             found = i
         }
@@ -174,18 +192,18 @@ make function sfx_of_elem(e: text) -> text {
     if is_list_type(text_slice(e, 0, text_length(e))) {
         return "list_" + elem_type(text_slice(e, 0, text_length(e)))
     }
-    return e
+    return c_tag(e)
 }
 
 make function gen_free_sym(st: list of text, idx: whole, cind: whole) -> list of text {
-    let entry: text = st[15 + idx]
+    let entry: text = st[16 + idx]
     let nm: text = field_n(text_slice(entry, 0, text_length(entry)), 0)
     let ty: text = field_n(text_slice(entry, 0, text_length(entry)), 1)
     let indt: text = indent_str(cind)
     if ty == "text" {
         st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "if (bsl_" + text_slice(nm, 0, text_length(nm)) + ".data) { free(bsl_" + text_slice(nm, 0, text_length(nm)) + ".data); bsl_" + text_slice(nm, 0, text_length(nm)) + ".data = NULL; }")
     } else if ty != "whole" and ty != "small" and ty != "byte" and ty != "fraction" and ty != "truth" and not is_list_type(text_slice(ty, 0, text_length(ty))) {
-        st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "basalt_struct_" + text_slice(ty, 0, text_length(ty)) + "_free(bsl_" + text_slice(nm, 0, text_length(nm)) + "); bsl_" + text_slice(nm, 0, text_length(nm)) + " = (BasaltStruct_" + text_slice(ty, 0, text_length(ty)) + "){0};")
+        st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "basalt_struct_" + c_tag(text_slice(ty, 0, text_length(ty))) + "_free(bsl_" + text_slice(nm, 0, text_length(nm)) + "); bsl_" + text_slice(nm, 0, text_length(nm)) + " = (BasaltStruct_" + c_tag(text_slice(ty, 0, text_length(ty))) + "){0};")
     } else {
         let sfx: text = sfx_of_elem(elem_type(text_slice(ty, 0, text_length(ty))))
         st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "basalt_list_" + sfx + "_free(bsl_" + text_slice(nm, 0, text_length(nm)) + "); bsl_" + text_slice(nm, 0, text_length(nm)) + ".data = NULL; bsl_" + text_slice(nm, 0, text_length(nm)) + ".len = 0; bsl_" + text_slice(nm, 0, text_length(nm)) + ".cap = 0;")
@@ -197,7 +215,7 @@ make function gen_free_all_live(st: list of text, cind: whole) -> list of text {
     let ns: whole = parse_int(st[5])
     let i: whole = 0
     while i < ns {
-        let entry: text = st[15 + i]
+        let entry: text = st[16 + i]
         let ty: text = field_n(text_slice(entry, 0, text_length(entry)), 1)
         let dep: whole = parse_signed(field_n(text_slice(entry, 0, text_length(entry)), 4))
         let mv: text = field_n(text_slice(entry, 0, text_length(entry)), 3)
@@ -336,7 +354,7 @@ make function emit_list_helpers(st: list of text) -> list of text {
             let core3: text = core_line(text_slice(line3, 0, text_length(line3)))
             if first_word(text_slice(core3, 0, text_length(core3))) == "STRUCT" {
                 let parts3: text = struct_line_parts(text_slice(core3, 0, text_length(core3)))
-                let nm3: text = field_n(text_slice(parts3, 0, text_length(parts3)), 0)
+                let nm3: text = c_tag(field_n(text_slice(parts3, 0, text_length(parts3)), 0))
                 let ct3: text = "BasaltStruct_" + text_slice(nm3, 0, text_length(nm3))
                 let fail3: text = "__builtin_trap();"
                 if wasm == 0 {
@@ -390,7 +408,7 @@ make function emit_list_helpers(st: list of text) -> list of text {
 
 make function struct_line_parts(core: text) -> text {
     let rest: text = text_slice(core, 7, text_length(core) - 7)
-    let winfo: text = scan_word(text_slice(rest, 0, text_length(rest)), 0)
+    let winfo: text = scan_type_word(text_slice(rest, 0, text_length(rest)), 0)
     let sname: text = field(text_slice(winfo, 0, text_length(winfo)), 0)
     let wend: whole = parse_signed(field(text_slice(winfo, 0, text_length(winfo)), 1))
     let fraw: text = ""
@@ -409,7 +427,7 @@ make function emit_struct_typedefs(st: list of text) -> list of text {
             let core: text = core_line(text_slice(line, 0, text_length(line)))
             if first_word(text_slice(core, 0, text_length(core))) == "STRUCT" {
                 let parts: text = struct_line_parts(text_slice(core, 0, text_length(core)))
-                let sname: text = field_n(text_slice(parts, 0, text_length(parts)), 0)
+                let sname: text = c_tag(field_n(text_slice(parts, 0, text_length(parts)), 0))
                 let fraw: text = field_n(text_slice(parts, 0, text_length(parts)), 1)
                 let decl: text = "typedef struct { "
                 let pp: whole = 0
@@ -445,7 +463,7 @@ make function emit_struct_funcs(st: list of text) -> list of text {
             let core: text = core_line(text_slice(line, 0, text_length(line)))
             if first_word(text_slice(core, 0, text_length(core))) == "STRUCT" {
                 let parts: text = struct_line_parts(text_slice(core, 0, text_length(core)))
-                let sname: text = field_n(text_slice(parts, 0, text_length(parts)), 0)
+                let sname: text = c_tag(field_n(text_slice(parts, 0, text_length(parts)), 0))
                 let fraw: text = field_n(text_slice(parts, 0, text_length(parts)), 1)
                 let clone: text = "BasaltStruct_" + text_slice(sname, 0, text_length(sname)) + " basalt_struct_" + text_slice(sname, 0, text_length(sname)) + "_clone(BasaltStruct_" + text_slice(sname, 0, text_length(sname)) + " v) { BasaltStruct_" + text_slice(sname, 0, text_length(sname)) + " r; "
                 let frel: text = "void basalt_struct_" + text_slice(sname, 0, text_length(sname)) + "_free(BasaltStruct_" + text_slice(sname, 0, text_length(sname)) + " v) { "
@@ -469,8 +487,8 @@ make function emit_struct_funcs(st: list of text) -> list of text {
                     } else if ft2 == "whole" or ft2 == "small" or ft2 == "byte" or ft2 == "fraction" or ft2 == "truth" {
                         clone = clone + "r.bsl_" + text_slice(fn2, 0, text_length(fn2)) + " = v.bsl_" + text_slice(fn2, 0, text_length(fn2)) + "; "
                     } else {
-                        clone = clone + "r.bsl_" + text_slice(fn2, 0, text_length(fn2)) + " = basalt_struct_" + text_slice(ft2, 0, text_length(ft2)) + "_clone(v.bsl_" + text_slice(fn2, 0, text_length(fn2)) + "); "
-                        frel = frel + "basalt_struct_" + text_slice(ft2, 0, text_length(ft2)) + "_free(v.bsl_" + fn2 + "); "
+                        clone = clone + "r.bsl_" + text_slice(fn2, 0, text_length(fn2)) + " = basalt_struct_" + c_tag(text_slice(ft2, 0, text_length(ft2))) + "_clone(v.bsl_" + text_slice(fn2, 0, text_length(fn2)) + "); "
+                        frel = frel + "basalt_struct_" + c_tag(text_slice(ft2, 0, text_length(ft2))) + "_free(v.bsl_" + fn2 + "); "
                     }
                     pp = se + 1
                 }
@@ -626,6 +644,12 @@ make function gen_call(st: list of text, name: text) -> list of text {
     } else if not is_len and not is_get and not is_push and not is_clone {
         st = func_find(st, text_slice(name, 0, text_length(name)))
         let fidx: whole = parse_signed(st[1])
+        if fidx < 0 and text_length(st[15]) > 0 {
+            // bare call inside a namespaced-import body
+            let cg_nskey: text = st[15] + "." + text_slice(name, 0, text_length(name))
+            st = func_find(st, cg_nskey)
+            fidx = parse_signed(st[1])
+        }
         st = func_field(st, fidx, 1)
         ret = st[1]
         st = func_field(st, fidx, 2)
@@ -734,7 +758,13 @@ make function gen_call(st: list of text, name: text) -> list of text {
                 ctext = "basalt_exit_with(" + argcs[0] + ")"
             }
         } else {
-            ctext = "bsl_fn_" + name + "(" + join_texts(argcs, ", ") + ")"
+            // stage 2.2: namespaced calls m.add emit bsl_ns_m_fn_add
+            let nsdot: whole = find_byte_from(text_slice(name, 0, text_length(name)), 0, 46)
+            if nsdot >= 0 {
+                ctext = "bsl_ns_" + text_slice(name, 0, nsdot) + "_fn_" + text_slice(name, nsdot + 1, text_length(name) - (nsdot + 1)) + "(" + join_texts(argcs, ", ") + ")"
+            } else {
+                ctext = "bsl_fn_" + name + "(" + join_texts(argcs, ", ") + ")"
+            }
         }
     }
 
@@ -954,6 +984,19 @@ make function gen_expr_dump(st: list of text, consume: whole) -> list of text {
         let name: text = field(text_slice(winfo, 0, text_length(winfo)), 0)
         let wend: whole = parse_signed(field(text_slice(winfo, 0, text_length(winfo)), 1))
         st[7] = whole_to_text(wend)
+        // stage 2.2: qualified `Ns.member` — resolve to the dotted name so
+        // the call/literal branches below emit bsl_ns_ / BasaltStruct_Ns_Name
+        let cpq2: whole = parse_int(st[7])
+        if cpq2 < n and byte_at(textv, cpq2) == 46 {
+            st = ns_is_registered(st, text_slice(name, 0, text_length(name)))
+            if st[1] == "1" {
+                let minfo2: text = scan_word(text_slice(textv, 0, text_length(textv)), cpq2 + 1)
+                let member2: text = field(text_slice(minfo2, 0, text_length(minfo2)), 0)
+                let mend2: whole = parse_signed(field(text_slice(minfo2, 0, text_length(minfo2)), 1))
+                name = name + "." + member2
+                st[7] = whole_to_text(mend2)
+            }
+        }
         let cp6: whole = parse_int(st[7])
         if name == "true" or name == "false" {
             rtype = "truth"
@@ -971,7 +1014,7 @@ make function gen_expr_dump(st: list of text, consume: whole) -> list of text {
                 bpos = bpos + 1
             }
             st[7] = whole_to_text(bpos + 1)
-            ctext = "(BasaltStruct_" + name + "){"
+            ctext = "(BasaltStruct_" + c_tag(name) + "){"
             let first9: truth = true
             let cpf9: whole = parse_int(st[7])
             while true {
@@ -1076,7 +1119,7 @@ make function gen_expr_dump(st: list of text, consume: whole) -> list of text {
                 ctext = "(" + ctext + ".bsl_" + fname4 + ")"
                 rtype = fty4
             } else {
-                ctext = "basalt_struct_" + text_slice(fty4, 0, text_length(fty4)) + "_clone(" + ctext + ".bsl_" + fname4 + ")"
+                ctext = "basalt_struct_" + c_tag(text_slice(fty4, 0, text_length(fty4))) + "_clone(" + ctext + ".bsl_" + fname4 + ")"
                 rtype = fty4
             }
             rlit = ""
@@ -1261,7 +1304,7 @@ make function gen_stmt(st: list of text, ind: whole, cind: whole) -> list of tex
                 let sfxf2: text = sfx_of_elem(elem_type(text_slice(curfa2, 0, text_length(curfa2))))
                 st = emit_line(st, indent_str(cind + 1) + "basalt_list_" + text_slice(sfxf2, 0, text_length(sfxf2)) + "_free(" + text_slice(lvalue, 0, text_length(lvalue)) + ");")
             } else {
-                st = emit_line(st, indent_str(cind + 1) + "basalt_struct_" + text_slice(curfa2, 0, text_length(curfa2)) + "_free(" + text_slice(lvalue, 0, text_length(lvalue)) + ");")
+                st = emit_line(st, indent_str(cind + 1) + "basalt_struct_" + c_tag(text_slice(curfa2, 0, text_length(curfa2))) + "_free(" + text_slice(lvalue, 0, text_length(lvalue)) + ");")
             }
             st = emit_line(st, indent_str(cind + 1) + text_slice(lvalue, 0, text_length(lvalue)) + " = _bsl_t" + whole_to_text(tidfa) + "; }")
         } else {
@@ -1459,7 +1502,7 @@ make function gen_stmt(st: list of text, ind: whole, cind: whole) -> list of tex
             if parse_signed(st[1]) >= 0 {
                 st = next_temp(st)
                 let tid8: whole = parse_signed(st[1])
-                st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "{ " + c_type_of(text_slice(et, 0, text_length(et))) + " _bsl_t" + whole_to_text(tid8) + " = (" + ectext + "); basalt_struct_" + text_slice(et, 0, text_length(et)) + "_free(_bsl_t" + whole_to_text(tid8) + "); }")
+                st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "{ " + c_type_of(text_slice(et, 0, text_length(et))) + " _bsl_t" + whole_to_text(tid8) + " = (" + ectext + "); basalt_struct_" + c_tag(text_slice(et, 0, text_length(et))) + "_free(_bsl_t" + whole_to_text(tid8) + "); }")
             } else {
                 st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "(" + ectext + ");")
             }
@@ -1522,7 +1565,7 @@ make function gen_block(st: list of text, ind: whole, cind: whole) -> list of te
     let ns: whole = parse_int(st[5])
     let i: whole = 0
     while i < ns {
-        let entry: text = st[15 + i]
+        let entry: text = st[16 + i]
         let ty2: text = field_n(text_slice(entry, 0, text_length(entry)), 1)
         let dep2: whole = parse_signed(field_n(text_slice(entry, 0, text_length(entry)), 4))
         let mv2: text = field_n(text_slice(entry, 0, text_length(entry)), 3)
@@ -1544,8 +1587,43 @@ make function codegen_program(st: list of text) -> list of text {
     st = emit_runtime(st)
     let nl: whole = parse_int(st[13])
 
+    // stage 2.2 namespace member table (for BSL_CONST_<ns>_ and bsl_ns_ names)
+    let cg_ns_consts: list of text = []
+    let cg_ns_funcs: list of text = []
+    st = nsrec_count(st)
+    let cg_nrec: whole = parse_int(st[1])
+    let cg_ri: whole = 0
+    while cg_ri < cg_nrec {
+        st = nsrec_at(st, cg_ri)
+        let cg_rec: text = st[1]
+        let cg_kind: text = field_n(text_slice(cg_rec, 0, text_length(cg_rec)), 2)
+        if cg_kind == "const" {
+            list_push(cg_ns_consts, field_n(text_slice(cg_rec, 0, text_length(cg_rec)), 1) + "|" + field_n(text_slice(cg_rec, 0, text_length(cg_rec)), 3))
+        } else if cg_kind == "func" {
+            list_push(cg_ns_funcs, field_n(text_slice(cg_rec, 0, text_length(cg_rec)), 1) + "|" + field_n(text_slice(cg_rec, 0, text_length(cg_rec)), 3))
+        }
+        cg_ri = cg_ri + 1
+    }
+    let cg_total_consts: whole = 0
+    let cg_total_funcs: whole = 0
+    let cg_ci: whole = 1
+    while cg_ci < nl {
+        st = line_at(st, cg_ci)
+        let cg_ln: text = st[1]
+        if leading_spaces(text_slice(cg_ln, 0, text_length(cg_ln))) == 0 {
+            let cg_tag: text = first_word(core_line(text_slice(cg_ln, 0, text_length(cg_ln))))
+            if cg_tag == "CONST" {
+                cg_total_consts = cg_total_consts + 1
+            } else if cg_tag == "FUNC" {
+                cg_total_funcs = cg_total_funcs + 1
+            }
+        }
+        cg_ci = cg_ci + 1
+    }
+
     // constants as macros
     let cur: whole = 1
+    let cg_const_idx: whole = 0
     while cur < nl {
         st = line_at(st, cur)
         let line: text = st[1]
@@ -1563,7 +1641,14 @@ make function codegen_program(st: list of text) -> list of text {
                 st = gen_expr_text(st, valtext, text_slice(cty, 0, text_length(cty)), 0)
                 let enc: text = st[1]
                 let cctext: text = enc_text(text_slice(enc, 0, text_length(enc)))
-                st = emit_line(st, "#define BSL_CONST_" + cname + " (" + cctext + ")")
+                let cg_macro: text = "BSL_CONST_" + text_slice(cname, 0, text_length(cname))
+                if cg_const_idx >= cg_total_consts - list_length(cg_ns_consts) and list_length(cg_ns_consts) > 0 {
+                    let cg_k: whole = cg_const_idx - (cg_total_consts - list_length(cg_ns_consts))
+                    let cg_rec2: text = cg_ns_consts[cg_k]
+                    cg_macro = "BSL_CONST_" + text_slice(field_n(text_slice(cg_rec2, 0, text_length(cg_rec2)), 0), 0, text_length(field_n(text_slice(cg_rec2, 0, text_length(cg_rec2)), 0))) + "_" + text_slice(cname, 0, text_length(cname))
+                }
+                cg_const_idx = cg_const_idx + 1
+                st = emit_line(st, "#define " + cg_macro + " (" + cctext + ")")
             }
         }
         cur = cur + 1
@@ -1572,6 +1657,7 @@ make function codegen_program(st: list of text) -> list of text {
 
     // prototypes
     cur = 1
+    let cg_func_idx: whole = 0
     while cur < nl {
         st = line_at(st, cur)
         let line2: text = st[1]
@@ -1583,7 +1669,14 @@ make function codegen_program(st: list of text) -> list of text {
                 let fname: text = field_n(text_slice(hdr, 0, text_length(hdr)), 0)
                 let fret: text = field_n(text_slice(hdr, 0, text_length(hdr)), 1)
                 let fparams: text = field_n(text_slice(hdr, 0, text_length(hdr)), 2)
-                st = emit_line(st, "static " + c_type_of(text_slice(fret, 0, text_length(fret))) + " bsl_fn_" + fname + "(" + render_params(text_slice(fparams, 0, text_length(fparams))) + ");")
+                let cg_pname: text = "bsl_fn_" + text_slice(fname, 0, text_length(fname))
+                if cg_func_idx >= cg_total_funcs - list_length(cg_ns_funcs) and list_length(cg_ns_funcs) > 0 {
+                    let cg_pk: whole = cg_func_idx - (cg_total_funcs - list_length(cg_ns_funcs))
+                    let cg_prec: text = cg_ns_funcs[cg_pk]
+                    cg_pname = "bsl_ns_" + text_slice(field_n(text_slice(cg_prec, 0, text_length(cg_prec)), 0), 0, text_length(field_n(text_slice(cg_prec, 0, text_length(cg_prec)), 0))) + "_fn_" + text_slice(fname, 0, text_length(fname))
+                }
+                cg_func_idx = cg_func_idx + 1
+                st = emit_line(st, "static " + c_type_of(text_slice(fret, 0, text_length(fret))) + " " + cg_pname + "(" + render_params(text_slice(fparams, 0, text_length(fparams))) + ");")
             } else if tag2 == "MAIN" {
                 st = emit_line(st, "static void bsl_main_fn(void);")
             }
@@ -1594,6 +1687,7 @@ make function codegen_program(st: list of text) -> list of text {
 
     // definitions
     cur = 1
+    let cg_func_idx2: whole = 0
     st[0] = "1"
     while cur < nl {
         st = line_at(st, cur)
@@ -1608,7 +1702,17 @@ make function codegen_program(st: list of text) -> list of text {
                 let fname2: text = field_n(text_slice(hdr2, 0, text_length(hdr2)), 0)
                 let fret2: text = field_n(text_slice(hdr2, 0, text_length(hdr2)), 1)
                 let fparams2: text = field_n(text_slice(hdr2, 0, text_length(hdr2)), 2)
-                st = emit_line(st, "static " + c_type_of(text_slice(fret2, 0, text_length(fret2))) + " bsl_fn_" + fname2 + "(" + render_params(text_slice(fparams2, 0, text_length(fparams2))) + ") {")
+                let cg_dname: text = "bsl_fn_" + text_slice(fname2, 0, text_length(fname2))
+                st[15] = ""
+                if cg_func_idx2 >= cg_total_funcs - list_length(cg_ns_funcs) and list_length(cg_ns_funcs) > 0 {
+                    let cg_dk: whole = cg_func_idx2 - (cg_total_funcs - list_length(cg_ns_funcs))
+                    let cg_drec: text = cg_ns_funcs[cg_dk]
+                    let cg_dns: text = field_n(text_slice(cg_drec, 0, text_length(cg_drec)), 0)
+                    cg_dname = "bsl_ns_" + text_slice(cg_dns, 0, text_length(cg_dns)) + "_fn_" + text_slice(fname2, 0, text_length(fname2))
+                    st[15] = text_slice(cg_dns, 0, text_length(cg_dns))
+                }
+                cg_func_idx2 = cg_func_idx2 + 1
+                st = emit_line(st, "static " + c_type_of(text_slice(fret2, 0, text_length(fret2))) + " " + cg_dname + "(" + render_params(text_slice(fparams2, 0, text_length(fparams2))) + ") {")
                 st[2] = text_slice(fret2, 0, text_length(fret2))
                 st[4] = "1"
                 let pp: whole = 0
@@ -1631,7 +1735,7 @@ make function codegen_program(st: list of text) -> list of text {
                     let ns2: whole = parse_int(st[5])
                     let pi3: whole = 0
                     while pi3 < ns2 {
-                        let pentry: text = st[15 + pi3]
+                        let pentry: text = st[16 + pi3]
                         let pty: text = field_n(text_slice(pentry, 0, text_length(pentry)), 1)
                         let pdep: whole = parse_signed(field_n(text_slice(pentry, 0, text_length(pentry)), 4))
                         let pmv: text = field_n(text_slice(pentry, 0, text_length(pentry)), 3)
@@ -1654,10 +1758,12 @@ make function codegen_program(st: list of text) -> list of text {
                 st = truncate_syms(st, 1)
                 st[4] = "0"
                 st[2] = "nothing"
+                st[15] = ""
                 cur = parse_int(st[0])
             } else if tag3 == "MAIN" {
                 handled = true
                 st = emit_line(st, "static void bsl_main_fn(void) {")
+                st[15] = ""
                 st[2] = "nothing"
                 st[4] = "2"
                 st[0] = whole_to_text(cur + 1)
@@ -1665,7 +1771,7 @@ make function codegen_program(st: list of text) -> list of text {
                 let ns3: whole = parse_int(st[5])
                 let pi4: whole = 0
                 while pi4 < ns3 {
-                    let pentry2: text = st[15 + pi4]
+                    let pentry2: text = st[16 + pi4]
                     let pty2: text = field_n(text_slice(pentry2, 0, text_length(pentry2)), 1)
                     let pdep2: whole = parse_signed(field_n(text_slice(pentry2, 0, text_length(pentry2)), 4))
                     let pmv2: text = field_n(text_slice(pentry2, 0, text_length(pentry2)), 3)

@@ -244,6 +244,7 @@ enum { OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT
 typedef struct Expr {
     int kind; int op; Token tok;
     int64_t ival; double fval; int bval; char *text; /* var name / call name / text literal */
+    const char *ns; /* namespace qualifier: "m" for `m.f(...)` / `m.Point { ... }` (text is "m.f"), else NULL */
     Type cast_type; Type resolved;
     char **fields; int nfields;      /* E_STRUCT_LIT field names (parallel to args) */
     struct Expr *left, *right;
@@ -267,22 +268,73 @@ typedef struct Func {
     Param *params; int nparams;
     Type ret;
     Stmt *body;
+    const char *ns; /* namespace tag for namespaced-import functions, else NULL */
     struct Func *next;
 } Func;
-typedef struct Const { char *name; Type type; Expr *value; Token tok; struct Const *next; } Const;
+typedef struct Const { char *name; Type type; Expr *value; Token tok; const char *ns; struct Const *next; } Const;
 
 static Func *g_funcs = NULL, *g_funcs_tail = NULL;
 typedef struct StructDecl {
     char *name; char **fnames; Type *ftypes; int nfields; Token tok;
     int state; /* checker DFS: 0 unvisited, 1 visiting, 2 done */
+    const char *ns; /* namespace tag; name is then the canonical "ns.Name" */
     struct StructDecl *next;
 } StructDecl;
+/* stage-2.2 namespaced imports (`import "f.bsl" as Name`): the imported
+ * file's functions/structs/constants live in these lists tagged with the
+ * namespace, NOT merged into the g_* globals, so they are reachable only
+ * as Name.member from the importing program. */
+static Func *g_ns_funcs = NULL, *g_ns_funcs_tail = NULL;
 static StructDecl *g_structs = NULL, *g_structs_tail = NULL;
-static StructDecl *find_struct(const char *name) {
-    for (StructDecl *s = g_structs; s; s = s->next) if (!strcmp(s->name, name)) return s;
+static StructDecl *g_ns_structs = NULL, *g_ns_structs_tail = NULL;
+static Const *g_consts = NULL, *g_consts_tail = NULL;
+static Const *g_ns_consts = NULL, *g_ns_consts_tail = NULL;
+static const char *g_cur_ns = NULL; /* namespace tag while parsing an aliased import subtree */
+typedef struct AliasDecl { char *alias; Token tok; struct AliasDecl *next; } AliasDecl;
+static AliasDecl *g_aliases = NULL, *g_aliases_tail = NULL;
+static AliasDecl *find_alias(const char *name) {
+    for (AliasDecl *a = g_aliases; a; a = a->next) if (!strcmp(a->alias, name)) return a;
     return NULL;
 }
-static Const *g_consts = NULL, *g_consts_tail = NULL;
+static StructDecl *find_struct(const char *name) {
+    for (StructDecl *s = g_structs; s; s = s->next) if (!strcmp(s->name, name)) return s;
+    for (StructDecl *s = g_ns_structs; s; s = s->next) if (!strcmp(s->name, name)) return s;
+    return NULL;
+}
+/* ns-scoped lookups take the BARE member name; ns structs store the
+ * canonical "ns.Name" as their key, so strip the prefix when matching. */
+static const char *ns_bare_name(const char *qname) {
+    const char *dot = strrchr(qname, '.');
+    return dot ? dot + 1 : qname;
+}
+static Func *find_ns_func(const char *ns, const char *name) {
+    for (Func *f = g_ns_funcs; f; f = f->next)
+        if (f->ns && !strcmp(f->ns, ns) && !f->is_main && !strcmp(f->name, name)) return f;
+    return NULL;
+}
+static StructDecl *find_ns_struct(const char *ns, const char *name) {
+    for (StructDecl *s = g_ns_structs; s; s = s->next) {
+        if (!s->ns || strcmp(s->ns, ns)) continue;
+        if (!strcmp(ns_bare_name(s->name), name)) return s;
+    }
+    return NULL;
+}
+static Const *find_ns_const(const char *ns, const char *name) {
+    for (Const *c = g_ns_consts; c; c = c->next)
+        if (c->ns && !strcmp(c->ns, ns) && !strcmp(c->name, name)) return c;
+    return NULL;
+}
+static Func *find_global_func(const char *name) {
+    for (Func *f = g_funcs; f; f = f->next) if (!f->is_main && !strcmp(f->name, name)) return f;
+    return NULL;
+}
+/* C identifier for a struct name: namespaced structs are canonical
+ * "ns.Name", so the dot becomes an underscore (BasaltStruct_ns_Name). */
+static char *c_struct_tag(const char *sname) {
+    char *s = xstrdup(sname);
+    for (char *q = s; *q; q++) if (*q == '.') *q = '_';
+    return s;
+}
 
 static Expr *new_expr(int kind, Token tok) { Expr *e = xmalloc(sizeof *e); memset(e,0,sizeof *e); e->kind = kind; e->tok = tok; e->resolved = mk_type(T_ERROR); return e; }
 static Stmt *new_stmt(int kind, Token tok) { Stmt *s = xmalloc(sizeof *s); memset(s,0,sizeof *s); s->kind = kind; s->tok = tok; s->type = mk_type(T_ERROR); return s; }
@@ -323,13 +375,31 @@ static Type parse_type(Parser *p) {
     if (!strcmp(t->text,"text")) return mk_type(T_TEXT);
     if (!strcmp(t->text,"nothing")) return mk_type(T_NOTHING);
     if (find_struct(t->text)) return mk_struct(t->text);
+    /* inside a namespaced import, the file's own structs are used bare
+     * (declare-before-use makes this parse-time lookup sound) */
+    if (g_cur_ns) {
+        StructDecl *nsd = find_ns_struct(g_cur_ns, t->text);
+        if (nsd) return mk_struct(nsd->name);
+    }
+    /* qualified type position `Name.StructName` against a namespaced import */
+    if (p_peek(p)->kind == TK_DOT && p->pos + 1 < p->tl.n && p->tl.toks[p->pos+1].kind == TK_IDENT) {
+        p_next(p); /* '.' */
+        Token *nn = p_next(p);
+        char *qname = xasprintf("%s.%s", t->text, nn->text);
+        if (find_struct(qname)) return mk_struct(qname);
+        if (find_alias(t->text))
+            p_err(p, t, "namespace '%s' has no struct '%s'", t->text, nn->text);
+        else
+            p_err(p, t, "unknown type '%s' (no namespace '%s' is imported with 'as')", qname, t->text);
+        return mk_type(T_ERROR);
+    }
     p_err(p, t, "unknown type '%s' (whole, small, byte, fraction, truth, text, nothing, or a declared struct name)", t->text);
     return mk_type(T_ERROR);
 }
 
 static Expr *parse_expr(Parser *p);
 static Stmt *parse_block(Parser *p);
-static void parse_program_file(const char *path, const char *from_file, int fl, int fc);
+static void parse_program_file(const char *path, const char *from_file, int fl, int fc, const char *alias);
 
 static Expr *parse_primary(Parser *p) {
     Token *t = p_peek(p);
@@ -359,8 +429,20 @@ static Expr *parse_primary(Parser *p) {
         }
         case TK_IDENT: {
             p_next(p);
+            /* stage-2.2: `Alias.member` in expression position (call, struct
+             * literal, or value). e->text keeps the qualified source text so
+             * the --ast dump shows `m.f(...)` / `m.Point { ... }`. */
+            const char *ename = t->text;
+            const char *nsname = NULL;
+            AliasDecl *al = find_alias(t->text);
+            if (al && p_peek(p)->kind == TK_DOT && p->pos + 1 < p->tl.n && p->tl.toks[p->pos+1].kind == TK_IDENT) {
+                p_next(p); /* '.' */
+                Token *nn = p_next(p);
+                nsname = al->alias;
+                ename = xasprintf("%s.%s", al->alias, nn->text);
+            }
             if (p_peek(p)->kind == TK_LPAREN) {
-                p_next(p); e = new_expr(E_CALL, *t); e->text = t->text;
+                p_next(p); e = new_expr(E_CALL, *t); e->text = (char*)ename; e->ns = nsname;
                 int cap = 0;
                 if (p_peek(p)->kind != TK_RPAREN) {
                     for (;;) {
@@ -370,25 +452,33 @@ static Expr *parse_primary(Parser *p) {
                     }
                 }
                 p_expect(p, TK_RPAREN, "')' after call arguments");
-            } else if (p_peek(p)->kind == TK_LBRACE && find_struct(t->text)) {
-                p_next(p); /* '{' */
-                e = new_expr(E_STRUCT_LIT, *t); e->text = t->text;
-                int cap = 0;
-                if (p_peek(p)->kind != TK_RBRACE) {
-                    for (;;) {
-                        Token *fnm = p_peek(p);
-                        if (fnm->kind == TK_IDENT) p_next(p);
-                        else p_err(p, fnm, "expected a field name in struct literal");
-                        p_expect(p, TK_COLON, "':' after the struct field name");
-                        if (e->nargs == cap) { cap = cap ? cap*2 : 4; e->args = xrealloc(e->args, cap*sizeof(Expr*)); e->fields = xrealloc(e->fields, cap*sizeof(char*)); }
-                        e->fields[e->nargs] = fnm->text;
-                        e->args[e->nargs++] = parse_expr(p);
-                        e->nfields = e->nargs;
-                        if (!p_accept(p, TK_COMMA)) break;
-                    }
+            } else if (p_peek(p)->kind == TK_LBRACE) {
+                StructDecl *lit = find_struct(ename);
+                if (!lit && !nsname && g_cur_ns) {
+                    /* bare struct literal inside a namespaced import */
+                    StructDecl *nsd = find_ns_struct(g_cur_ns, t->text);
+                    if (nsd) { lit = nsd; ename = nsd->name; }
                 }
-                p_expect(p, TK_RBRACE, "'}' after struct literal fields");
-            } else { e = new_expr(E_VAR, *t); e->text = t->text; }
+                if (lit) {
+                    p_next(p); /* '{' */
+                    e = new_expr(E_STRUCT_LIT, *t); e->text = (char*)ename; e->ns = nsname;
+                    int cap = 0;
+                    if (p_peek(p)->kind != TK_RBRACE) {
+                        for (;;) {
+                            Token *fnm = p_peek(p);
+                            if (fnm->kind == TK_IDENT) p_next(p);
+                            else p_err(p, fnm, "expected a field name in struct literal");
+                            p_expect(p, TK_COLON, "':' after the struct field name");
+                            if (e->nargs == cap) { cap = cap ? cap*2 : 4; e->args = xrealloc(e->args, cap*sizeof(Expr*)); e->fields = xrealloc(e->fields, cap*sizeof(char*)); }
+                            e->fields[e->nargs] = fnm->text;
+                            e->args[e->nargs++] = parse_expr(p);
+                            e->nfields = e->nargs;
+                            if (!p_accept(p, TK_COMMA)) break;
+                        }
+                    }
+                    p_expect(p, TK_RBRACE, "'}' after struct literal fields");
+                } else { e = new_expr(E_VAR, *t); e->text = (char*)ename; e->ns = nsname; }
+            } else { e = new_expr(E_VAR, *t); e->text = (char*)ename; e->ns = nsname; }
             break;
         }
         default:
@@ -586,7 +676,7 @@ static int import_on_stack(const char *path) {
     return 0;
 }
 
-static void parse_program_file(const char *path, const char *from_file, int fl, int fc) {
+static void parse_program_file(const char *path, const char *from_file, int fl, int fc, const char *alias) {
     if (import_on_stack(path)) {
         diag(from_file, fl, fc, "import cycle involving '%s'", path); return;
     }
@@ -594,6 +684,8 @@ static void parse_program_file(const char *path, const char *from_file, int fl, 
     g_import_stack[g_isp_n++] = xstrdup(path);
     Parser p; memset(&p, 0, sizeof p); p.path = (char*)path;
     p.tl = lex_file(path, from_file, fl, fc);
+    const char *saved_ns = g_cur_ns;
+    g_cur_ns = alias; /* non-NULL: this whole subtree belongs to the namespace */
     while (p_peek(&p)->kind != TK_EOF) {
         Token *t = p_peek(&p);
         if (t->kind == TK_IMPORT) {
@@ -602,7 +694,32 @@ static void parse_program_file(const char *path, const char *from_file, int fl, 
             if (str->kind == TK_TEXT_LIT) {
                 p_next(&p);
                 char *joined = join_path(path, str->text);
-                parse_program_file(joined, str->file, str->line, str->col);
+                /* stage-2.2: optional `as Namespace` */
+                const char *alias_name = NULL;
+                Token alias_tok; memset(&alias_tok, 0, sizeof alias_tok);
+                if (p_peek(&p)->kind == TK_AS) {
+                    p_next(&p);
+                    Token *an = p_peek(&p);
+                    if (an->kind == TK_IDENT) {
+                        p_next(&p);
+                        alias_tok = *an;
+                        if (g_cur_ns)
+                            p_err(&p, an, "nested namespaced imports are not supported yet");
+                        else
+                            alias_name = an->text;
+                    } else p_err(&p, an, "expected a namespace name after 'as'");
+                }
+                if (alias_name && find_alias(alias_name)) {
+                    diag(alias_tok.file, alias_tok.line, alias_tok.col,
+                         "duplicate namespace name '%s' (each namespace name may be used by only one import)", alias_name);
+                    alias_name = NULL; /* still parse the file, as a plain merge */
+                }
+                parse_program_file(joined, str->file, str->line, str->col, alias_name);
+                if (alias_name) {
+                    AliasDecl *ad = xmalloc(sizeof *ad); memset(ad, 0, sizeof *ad);
+                    ad->alias = (char*)alias_name; ad->tok = alias_tok;
+                    if (!g_aliases) g_aliases = ad; else g_aliases_tail->next = ad; g_aliases_tail = ad;
+                }
             } else p_err(&p, str, "expected a quoted file path after 'import'");
             continue;
         }
@@ -614,9 +731,13 @@ static void parse_program_file(const char *path, const char *from_file, int fl, 
         Token *what = p_peek(&p);
         if (what->kind == TK_STRUCT) {
             p_next(&p);
-            StructDecl *sd = xmalloc(sizeof *sd); memset(sd,0,sizeof *sd); sd->tok = *what;
+            StructDecl *sd = xmalloc(sizeof *sd); memset(sd,0,sizeof *sd); sd->tok = *what; sd->ns = g_cur_ns;
             Token *nm = p_peek(&p);
-            if (nm->kind == TK_IDENT) { p_next(&p); sd->name = nm->text; sd->tok = *nm; }
+            if (nm->kind == TK_IDENT) {
+                p_next(&p);
+                sd->name = g_cur_ns ? xasprintf("%s.%s", g_cur_ns, nm->text) : nm->text;
+                sd->tok = *nm;
+            }
             else { p_err(&p, nm, "expected a struct name after 'make struct'"); sd->name = xstrdup("_"); }
             p_expect(&p, TK_LBRACE, "'{' to start the struct fields");
             int fcap = 0;
@@ -635,14 +756,16 @@ static void parse_program_file(const char *path, const char *from_file, int fl, 
             p_expect(&p, TK_RBRACE, "'}' to close the struct fields");
             if (find_struct(sd->name))
                 diag(sd->tok.file, sd->tok.line, sd->tok.col, "duplicate struct '%s'", sd->name);
-            else {
+            else if (g_cur_ns) {
+                if (!g_ns_structs) g_ns_structs = sd; else g_ns_structs_tail->next = sd; g_ns_structs_tail = sd;
+            } else {
                 if (!g_structs) g_structs = sd; else g_structs_tail->next = sd; g_structs_tail = sd;
             }
             continue;
         }
         if (what->kind == TK_CONSTANT) {
             p_next(&p);
-            Const *c = xmalloc(sizeof *c); memset(c,0,sizeof *c); c->tok = *what;
+            Const *c = xmalloc(sizeof *c); memset(c,0,sizeof *c); c->tok = *what; c->ns = g_cur_ns;
             Token *nm = p_peek(&p);
             if (nm->kind == TK_IDENT) { p_next(&p); c->name = nm->text; c->tok = *nm; }
             else { p_err(&p, nm, "expected a constant name after 'make constant'"); c->name = xstrdup("_"); }
@@ -650,12 +773,21 @@ static void parse_program_file(const char *path, const char *from_file, int fl, 
             c->type = parse_type(&p);
             p_expect(&p, TK_ASSIGN, "'=' and a literal value for the constant");
             c->value = parse_expr(&p);
-            if (!g_consts) g_consts = c; else g_consts_tail->next = c; g_consts_tail = c;
+            if (g_cur_ns) {
+                if (!g_ns_consts) g_ns_consts = c; else g_ns_consts_tail->next = c; g_ns_consts_tail = c;
+            } else {
+                if (!g_consts) g_consts = c; else g_consts_tail->next = c; g_consts_tail = c;
+            }
             continue;
         }
         if (what->kind == TK_MAIN) {
             p_next(&p);
             p_expect(&p, TK_FUNCTION, "'function' after 'make main'");
+            if (g_cur_ns) {
+                p_err(&p, what, "a namespaced import cannot declare 'make main function' (only the importing program has an entry point)");
+                parse_block(&p); /* still parse the body so syntax errors surface */
+                continue;
+            }
             Func *fn = xmalloc(sizeof *fn); memset(fn,0,sizeof *fn);
             fn->name = xstrdup("main"); fn->is_main = 1; fn->tok = *what;
             fn->ret = mk_type(T_NOTHING);
@@ -688,12 +820,18 @@ static void parse_program_file(const char *path, const char *from_file, int fl, 
             p_expect(&p, TK_ARROW, "'->' and a return type (use '-> nothing' for no return value)");
             fn->ret = parse_type(&p);
             fn->body = parse_block(&p);
-            if (!g_funcs) g_funcs = fn; else g_funcs_tail->next = fn; g_funcs_tail = fn;
+            fn->ns = g_cur_ns;
+            if (g_cur_ns) {
+                if (!g_ns_funcs) g_ns_funcs = fn; else g_ns_funcs_tail->next = fn; g_ns_funcs_tail = fn;
+            } else {
+                if (!g_funcs) g_funcs = fn; else g_funcs_tail->next = fn; g_funcs_tail = fn;
+            }
             continue;
         }
         p_err(&p, what, "expected 'constant', 'function', or 'main' after 'make'");
         p_next(&p);
     }
+    g_cur_ns = saved_ns;
     g_isp_n--;
 }
 
@@ -836,6 +974,17 @@ static Type check_expr(Expr *e, int consume) {
         case E_TEXT_LIT: r = mk_type(T_TEXT); break;
         case E_TRUTH_LIT: r = mk_type(T_TRUTH); break;
         case E_VAR: {
+            if (e->ns) {
+                /* stage-2.2: constants are NOT reachable through a namespace */
+                const char *member = ns_bare_name(e->text);
+                if (find_ns_const(e->ns, member))
+                    diag(e->tok.file, e->tok.line, e->tok.col, "constant '%s' of namespaced import '%s' is not accessible yet (stage 2.2 supports functions and structs only)", member, e->ns);
+                else if (find_ns_func(e->ns, member) || find_ns_struct(e->ns, member))
+                    diag(e->tok.file, e->tok.line, e->tok.col, "'%s' is not a value (namespaced imports expose functions and structs: call the function or construct the struct)", e->text);
+                else
+                    diag(e->tok.file, e->tok.line, e->tok.col, "unknown member '%s' in namespace '%s'", member, e->ns);
+                break;
+            }
             Sym *s = sym_lookup(e->text);
             if (!s) { diag(e->tok.file, e->tok.line, e->tok.col, "unknown variable '%s'", e->text); break; }
             if (!s->init) diag(e->tok.file, e->tok.line, e->tok.col, "variable '%s' is used before it has been assigned a value", e->text);
@@ -923,8 +1072,21 @@ static Type check_expr(Expr *e, int consume) {
             int bi = -1;
             for (int i = 0; BUILTINS[i].name; i++) if (!strcmp(e->text, BUILTINS[i].name)) bi = i;
             Func *fn = NULL;
-            if (bi < 0) {
+            if (e->ns) {
+                /* namespaced call: resolves ONLY against that import's functions */
+                fn = find_ns_func(e->ns, ns_bare_name(e->text));
+                if (!fn) {
+                    if (find_ns_const(e->ns, ns_bare_name(e->text)))
+                        diag(e->tok.file, e->tok.line, e->tok.col, "constant '%s' of namespaced import '%s' is not accessible yet (stage 2.2 supports functions and structs only)", ns_bare_name(e->text), e->ns);
+                    else
+                        diag(e->tok.file, e->tok.line, e->tok.col, "namespace '%s' has no function '%s'", e->ns, ns_bare_name(e->text));
+                    for (int i = 0; i < e->nargs; i++) check_expr(e->args[i], 0);
+                    break;
+                }
+            } else if (bi < 0) {
                 for (Func *f = g_funcs; f; f = f->next) if (!strcmp(f->name, e->text) && !f->is_main) { fn = f; break; }
+                if (!fn && g_cur_fn && g_cur_fn->ns)
+                    fn = find_ns_func(g_cur_fn->ns, e->text); /* bare call inside a namespaced import */
                 if (!fn) {
                     int ismain = 0;
                     for (Func *f = g_funcs; f; f = f->next) if (!strcmp(f->name, e->text) && f->is_main) ismain = 1;
@@ -1051,7 +1213,10 @@ static Type check_expr(Expr *e, int consume) {
         case E_STRUCT_LIT: {
             StructDecl *sd = find_struct(e->text);
             if (!sd) {
-                diag(e->tok.file, e->tok.line, e->tok.col, "unknown struct '%s'", e->text);
+                if (e->ns)
+                    diag(e->tok.file, e->tok.line, e->tok.col, "namespace '%s' has no struct '%s'", e->ns, ns_bare_name(e->text));
+                else
+                    diag(e->tok.file, e->tok.line, e->tok.col, "unknown struct '%s'", e->text);
                 r = mk_type(T_ERROR);
                 break;
             }
@@ -1350,6 +1515,44 @@ static int struct_cycle_dfs(StructDecl *sd) {
     sd->state = 2;
     return 0;
 }
+static int fn_name_reserved(const char *n) {
+    for (int i = 0; BUILTINS[i].name; i++) if (!strcmp(n, BUILTINS[i].name)) return 1;
+    return !strcmp(n,"list_length") || !strcmp(n,"list_get") || !strcmp(n,"list_push")
+        || !strcmp(n,"byte_at") || !strcmp(n,"text_of_byte") || !strcmp(n,"text_slice")
+        || !strcmp(n,"read_file") || !strcmp(n,"write_file")
+        || !strcmp(n,"arg_count") || !strcmp(n,"arg_at") || !strcmp(n,"exit_with")
+        || !strcmp(n,"list_clone");
+}
+static void check_struct_decl(StructDecl *sd) {
+    if (sd->nfields == 0)
+        diag(sd->tok.file, sd->tok.line, sd->tok.col, "struct '%s' must declare at least one field", sd->name);
+    for (int i = 0; i < sd->nfields; i++) {
+        for (int j = 0; j < i; j++)
+            if (!strcmp(sd->fnames[j], sd->fnames[i]))
+                diag(sd->tok.file, sd->tok.line, sd->tok.col, "duplicate field '%s' in struct '%s'", sd->fnames[i], sd->name);
+        check_type_supported(sd->ftypes[i], &sd->tok, "struct field", 0);
+    }
+    if (struct_cycle_dfs(sd))
+        diag(sd->tok.file, sd->tok.line, sd->tok.col, "struct '%s' contains itself (directly or indirectly)", sd->name);
+}
+static void check_function_body(Func *f, Sym *base_syms) {
+    g_cur_fn = f;
+    check_type_supported(f->ret, &f->tok, "function return", 1);
+    g_syms = base_syms;
+    g_depth = 1; g_loop_depth = 0;
+    if (!f->is_main) {
+        for (int i = 0; i < f->nparams; i++) {
+            check_type_supported(f->params[i].type, &f->params[i].tok, "parameter", 0);
+            Sym *s = sym_new(f->params[i].name, f->params[i].type, f->params[i].tok);
+            s->init = 1;
+        }
+    }
+    check_block(f->body);
+    if (!f->is_main && f->ret.kind != T_NOTHING && f->ret.kind != T_ERROR && !list_returns(f->body))
+        diag(f->tok.file, f->tok.line, f->tok.col, "function '%s' can finish without returning a %s (every path must return)", f->name, type_name(f->ret));
+    g_syms = base_syms; g_depth = 0;
+}
+
 static void check_program(void) {
     /* duplicate functions / builtins / mains */
     int mains = 0;
@@ -1359,34 +1562,32 @@ static void check_program(void) {
             if (mains > 1) diag(f->tok.file, f->tok.line, f->tok.col, "duplicate 'make main function' (a program has exactly one entry point)");
             continue;
         }
-        for (int i = 0; BUILTINS[i].name; i++)
-            if (!strcmp(f->name, BUILTINS[i].name))
-                diag(f->tok.file, f->tok.line, f->tok.col, "function name '%s' is reserved for a builtin", f->name);
-        if (!strcmp(f->name,"list_length") || !strcmp(f->name,"list_get") || !strcmp(f->name,"list_push")
-            || !strcmp(f->name,"byte_at") || !strcmp(f->name,"text_of_byte") || !strcmp(f->name,"text_slice")
-            || !strcmp(f->name,"read_file") || !strcmp(f->name,"write_file")
-            || !strcmp(f->name,"arg_count") || !strcmp(f->name,"arg_at") || !strcmp(f->name,"exit_with")
-            || !strcmp(f->name,"list_clone"))
+        if (fn_name_reserved(f->name))
             diag(f->tok.file, f->tok.line, f->tok.col, "function name '%s' is reserved for a builtin", f->name);
         for (Func *g = f->next; g; g = g->next)
             if (!g->is_main && !strcmp(f->name, g->name))
                 diag(g->tok.file, g->tok.line, g->tok.col, "duplicate function '%s'", g->name);
     }
+    /* namespaced-import functions: reserved names and per-namespace duplicates */
+    for (Func *f = g_ns_funcs; f; f = f->next) {
+        if (fn_name_reserved(f->name))
+            diag(f->tok.file, f->tok.line, f->tok.col, "function name '%s' is reserved for a builtin", f->name);
+        for (Func *g = f->next; g; g = g->next)
+            if (!strcmp(f->ns, g->ns) && !strcmp(f->name, g->name))
+                diag(g->tok.file, g->tok.line, g->tok.col, "duplicate function '%s' in namespace '%s'", g->name, g->ns);
+    }
+    /* a namespace name must not shadow a global function or struct */
+    for (AliasDecl *a = g_aliases; a; a = a->next) {
+        const char *hit = find_global_func(a->alias) ? "function" : (find_struct(a->alias) ? "struct" : NULL);
+        if (hit)
+            diag(a->tok.file, a->tok.line, a->tok.col,
+                 "namespace name '%s' collides with a global %s of the same name; rename one of them", a->alias, hit);
+    }
     if (mains == 0)
         diag(g_input_path ? g_input_path : "<input>", 1, 1, "missing entry point: a Basalt program needs exactly one 'make main function { ... }'");
     /* struct declarations: fields well-formed, containment acyclic */
-    for (StructDecl *sd = g_structs; sd; sd = sd->next) {
-        if (sd->nfields == 0)
-            diag(sd->tok.file, sd->tok.line, sd->tok.col, "struct '%s' must declare at least one field", sd->name);
-        for (int i = 0; i < sd->nfields; i++) {
-            for (int j = 0; j < i; j++)
-                if (!strcmp(sd->fnames[j], sd->fnames[i]))
-                    diag(sd->tok.file, sd->tok.line, sd->tok.col, "duplicate field '%s' in struct '%s'", sd->fnames[i], sd->name);
-            check_type_supported(sd->ftypes[i], &sd->tok, "struct field", 0);
-        }
-        if (struct_cycle_dfs(sd))
-            diag(sd->tok.file, sd->tok.line, sd->tok.col, "struct '%s' contains itself (directly or indirectly)", sd->name);
-    }
+    for (StructDecl *sd = g_structs; sd; sd = sd->next) check_struct_decl(sd);
+    for (StructDecl *sd = g_ns_structs; sd; sd = sd->next) check_struct_decl(sd);
     /* constants into global scope (depth 0) */
     g_depth = 0; g_syms = NULL;
     for (Const *c = g_consts; c; c = c->next) {
@@ -1408,24 +1609,44 @@ static void check_program(void) {
         Sym *s = sym_new(c->name, c->type, c->tok);
         s->init = 1; s->is_const = 1;
     }
+    /* namespaced-import constants: validated here, scoped to their namespace
+     * (they are injected only while checking that namespace's functions) */
+    for (Const *c = g_ns_consts; c; c = c->next) {
+        for (Const *d = g_ns_consts; d != c; d = d->next)
+            if (!strcmp(d->ns, c->ns) && !strcmp(d->name, c->name))
+                diag(c->tok.file, c->tok.line, c->tok.col, "duplicate constant '%s' in namespace '%s'", c->name, c->ns);
+        if (c->type.kind != T_LIST && c->type.kind != T_TEXT && c->type.kind != T_NOTHING && c->type.kind != T_ERROR) {
+            /* scalar constant: ok */
+        } else if (c->type.kind == T_TEXT)
+            diag(c->tok.file, c->tok.line, c->tok.col, "stage-0 constants must be whole/small/byte/fraction/truth; text constants are planned for a later stage");
+        else if (c->type.kind == T_LIST)
+            diag(c->tok.file, c->tok.line, c->tok.col, "list constants are not supported yet (stage 1a): build lists in code instead");
+        else if (c->type.kind == T_NOTHING)
+            diag(c->tok.file, c->tok.line, c->tok.col, "a constant cannot have type 'nothing'");
+        if (!const_value_ok(c->value)) {
+            diag(c->tok.file, c->tok.line, c->tok.col, "constant '%s' must be given a literal value in stage 0", c->name);
+            c->value->resolved = c->type;
+        } else {
+            Type vt = check_expr(c->value, 0);
+            if (vt.kind != T_ERROR) type_compatible(c->type, vt, c->value, &c->tok);
+        }
+    }
     Sym *global_syms = g_syms;
     /* check every function body */
-    for (Func *f = g_funcs; f; f = f->next) {
-        g_cur_fn = f;
-        check_type_supported(f->ret, &f->tok, "function return", 1);
-        g_syms = global_syms;
-        g_depth = 1; g_loop_depth = 0;
-        if (!f->is_main) {
-            for (int i = 0; i < f->nparams; i++) {
-                check_type_supported(f->params[i].type, &f->params[i].tok, "parameter", 0);
-                Sym *s = sym_new(f->params[i].name, f->params[i].type, f->params[i].tok);
-                s->init = 1;
-            }
+    for (Func *f = g_funcs; f; f = f->next)
+        check_function_body(f, global_syms);
+    /* namespaced-import function bodies: the file's own constants are in
+     * scope inside them (merge model within the file) but leak nowhere else */
+    for (Func *f = g_ns_funcs; f; f = f->next) {
+        Sym *base = global_syms;
+        for (Const *c = g_ns_consts; c; c = c->next) {
+            if (!c->ns || strcmp(c->ns, f->ns)) continue;
+            Sym *s = xmalloc(sizeof *s); memset(s,0,sizeof *s);
+            s->name = xstrdup(c->name); s->type = c->type; s->tok = c->tok;
+            s->depth = 0; s->init = 1; s->is_const = 1;
+            s->next = base; base = s;
         }
-        check_block(f->body);
-        if (!f->is_main && f->ret.kind != T_NOTHING && f->ret.kind != T_ERROR && !list_returns(f->body))
-            diag(f->tok.file, f->tok.line, f->tok.col, "function '%s' can finish without returning a %s (every path must return)", f->name, type_name(f->ret));
-        g_syms = global_syms; g_depth = 0;
+        check_function_body(f, base);
     }
     g_cur_fn = NULL;
 }
@@ -1469,14 +1690,14 @@ static const char *c_type(Type t) {
         case T_STRUCT: {
             static char bufs[4][96]; static int ring = 0;
             char *b = bufs[ring++ & 3];
-            snprintf(b, 64, "BasaltStruct_%s", t.sname);
+            snprintf(b, 64, "BasaltStruct_%s", c_struct_tag(t.sname));
             return b;
         }
         case T_LIST: {
             static char bufs[4][64]; static int ring = 0;
             char *b = bufs[ring++ & 3];
             if (t.elemp->kind == T_LIST) snprintf(b, 64, "BasaltListList%s", list_elem_cap(t.elemp->elemp->kind));
-            else if (t.elemp->kind == T_STRUCT) snprintf(b, 64, "BasaltList%s", t.elemp->sname);
+            else if (t.elemp->kind == T_STRUCT) snprintf(b, 64, "BasaltList%s", c_struct_tag(t.elemp->sname));
             else snprintf(b, 64, "BasaltList%s", list_elem_cap(t.elemp->kind));
             return b;
         }
@@ -1485,7 +1706,7 @@ static const char *c_type(Type t) {
 }
 static const char *list_elem_suffix(Type t) {
     if (t.kind == T_LIST) return xasprintf("list_%s", list_elem_suffix(*t.elemp));
-    if (t.kind == T_STRUCT) return t.sname;
+    if (t.kind == T_STRUCT) return c_struct_tag(t.sname);
     switch (t.kind) {
         case T_WHOLE: return "whole"; case T_SMALL: return "small"; case T_BYTE: return "byte";
         case T_FRACTION: return "fraction"; case T_TRUTH: return "truth"; case T_TEXT: return "text";
@@ -1534,7 +1755,9 @@ static char *gen_expr(Expr *e, int consume) {
             if (s) {
                 sb_addf(&sb, "(%s)", g_cg_mangle(e->text));
                 if (consume && type_owned_kind(e->resolved.kind)) s->moved = 1;
-            } else sb_addf(&sb, "BSL_CONST_%s", e->text); /* a stage-0 constant macro */
+            } else if (g_cur_fn && g_cur_fn->ns && find_ns_const(g_cur_fn->ns, e->text))
+                sb_addf(&sb, "BSL_CONST_%s_%s", g_cur_fn->ns, e->text); /* a namespaced-import constant macro */
+            else sb_addf(&sb, "BSL_CONST_%s", e->text); /* a stage-0 constant macro */
             break;
         }
         case E_CALL: {
@@ -1595,8 +1818,15 @@ static char *gen_expr(Expr *e, int consume) {
             Func *fn = NULL;
             if (bi >= 0) callee = (bi==0)?"basalt_text_length":(bi==1)?"basalt_whole_to_text":"basalt_fraction_to_text";
             else {
-                for (Func *f = g_funcs; f; f = f->next) if (!strcmp(f->name, e->text) && !f->is_main) { fn = f; break; }
-                callee = fn ? xasprintf("bsl_fn_%s", e->text) : "bsl_fn_missing";
+                if (e->ns) {
+                    fn = find_ns_func(e->ns, ns_bare_name(e->text));
+                } else {
+                    for (Func *f = g_funcs; f; f = f->next) if (!strcmp(f->name, e->text) && !f->is_main) { fn = f; break; }
+                    if (!fn && g_cur_fn && g_cur_fn->ns)
+                        fn = find_ns_func(g_cur_fn->ns, e->text);
+                }
+                if (fn) callee = fn->ns ? xasprintf("bsl_ns_%s_fn_%s", fn->ns, fn->name) : xasprintf("bsl_fn_%s", fn->name);
+                else callee = "bsl_fn_missing";
             }
             sb_addf(&sb, "%s(", callee);
             for (int i = 0; i < e->nargs; i++) {
@@ -1663,7 +1893,7 @@ static char *gen_expr(Expr *e, int consume) {
         }
         case E_STRUCT_LIT: {
             StructDecl *sd = find_struct(e->text);
-            sb_addf(&sb, "(BasaltStruct_%s){", e->text);
+            sb_addf(&sb, "(BasaltStruct_%s){", c_struct_tag(e->text));
             for (int i = 0; i < e->nargs; i++) {
                 Type ft = mk_type(T_ERROR);
                 if (sd) for (int j = 0; j < sd->nfields; j++) if (!strcmp(sd->fnames[j], e->fields[i])) ft = sd->ftypes[j];
@@ -1684,7 +1914,7 @@ static char *gen_expr(Expr *e, int consume) {
             }
             if (ft.kind == T_TEXT) sb_addf(&sb, "basalt_text_dup_of(%s.bsl_%s)", l, e->text);
             else if (ft.kind == T_LIST) sb_addf(&sb, "basalt_list_%s_clone(%s.bsl_%s)", list_elem_suffix(*ft.elemp), l, e->text);
-            else if (ft.kind == T_STRUCT) sb_addf(&sb, "basalt_struct_%s_clone(%s.bsl_%s)", ft.sname, l, e->text);
+            else if (ft.kind == T_STRUCT) sb_addf(&sb, "basalt_struct_%s_clone(%s.bsl_%s)", c_struct_tag(ft.sname), l, e->text);
             else sb_addf(&sb, "(%s.bsl_%s)", l, e->text);
             break;
         }
@@ -1727,11 +1957,21 @@ static void emit_list_runtime(int wasm) {
         nd++;
     }
     for (StructDecl *sd = g_structs; sd && nd < 128; sd = sd->next) {
-        snprintf(descs[nd].ct, sizeof descs[nd].ct, "BasaltStruct_%s", sd->name);
-        snprintf(descs[nd].sfx, sizeof descs[nd].sfx, "%s", sd->name);
-        snprintf(descs[nd].cap, sizeof descs[nd].cap, "%s", sd->name);
+        char *tag = c_struct_tag(sd->name);
+        snprintf(descs[nd].ct, sizeof descs[nd].ct, "BasaltStruct_%s", tag);
+        snprintf(descs[nd].sfx, sizeof descs[nd].sfx, "%s", tag);
+        snprintf(descs[nd].cap, sizeof descs[nd].cap, "%s", tag);
         descs[nd].cat = 3;
-        snprintf(descs[nd].base, sizeof descs[nd].base, "%s", sd->name);
+        snprintf(descs[nd].base, sizeof descs[nd].base, "%s", tag);
+        nd++;
+    }
+    for (StructDecl *sd = g_ns_structs; sd && nd < 128; sd = sd->next) {
+        char *tag = c_struct_tag(sd->name);
+        snprintf(descs[nd].ct, sizeof descs[nd].ct, "BasaltStruct_%s", tag);
+        snprintf(descs[nd].sfx, sizeof descs[nd].sfx, "%s", tag);
+        snprintf(descs[nd].cap, sizeof descs[nd].cap, "%s", tag);
+        descs[nd].cat = 3;
+        snprintf(descs[nd].base, sizeof descs[nd].base, "%s", tag);
         nd++;
     }
     for (int di = 0; di < nd; di++) {
@@ -1777,36 +2017,42 @@ static void emit_list_runtime(int wasm) {
 }
 /* Struct typedefs come before list helpers (lists of structs use
  * BasaltStruct_X); clone/free functions come after list helpers. */
+static void emit_struct_typedef_one(StructDecl *sd) {
+    char *tag = c_struct_tag(sd->name);
+    fprintf(g_out, "typedef struct { ");
+    for (int i = 0; i < sd->nfields; i++)
+        fprintf(g_out, "%s bsl_%s; ", c_type(sd->ftypes[i]), sd->fnames[i]);
+    fprintf(g_out, "} BasaltStruct_%s;\n", tag);
+    fprintf(g_out, "BasaltStruct_%s basalt_struct_%s_clone(BasaltStruct_%s v);\n", tag, tag, tag);
+    fprintf(g_out, "void basalt_struct_%s_free(BasaltStruct_%s v);\n", tag, tag);
+}
 static void emit_struct_typedefs(void) {
-    for (StructDecl *sd = g_structs; sd; sd = sd->next) {
-        fprintf(g_out, "typedef struct { ");
-        for (int i = 0; i < sd->nfields; i++)
-            fprintf(g_out, "%s bsl_%s; ", c_type(sd->ftypes[i]), sd->fnames[i]);
-        fprintf(g_out, "} BasaltStruct_%s;\n", sd->name);
-        fprintf(g_out, "BasaltStruct_%s basalt_struct_%s_clone(BasaltStruct_%s v);\n", sd->name, sd->name, sd->name);
-        fprintf(g_out, "void basalt_struct_%s_free(BasaltStruct_%s v);\n", sd->name, sd->name);
+    for (StructDecl *sd = g_structs; sd; sd = sd->next) emit_struct_typedef_one(sd);
+    for (StructDecl *sd = g_ns_structs; sd; sd = sd->next) emit_struct_typedef_one(sd);
+}
+static void emit_struct_funcs_one(StructDecl *sd) {
+    char *tag = c_struct_tag(sd->name);
+    fprintf(g_out, "BasaltStruct_%s basalt_struct_%s_clone(BasaltStruct_%s v) { BasaltStruct_%s r; ", tag, tag, tag, tag);
+    for (int i = 0; i < sd->nfields; i++) {
+        Type ft = sd->ftypes[i];
+        if (ft.kind == T_TEXT) fprintf(g_out, "r.bsl_%s = basalt_text_dup_of(v.bsl_%s); ", sd->fnames[i], sd->fnames[i]);
+        else if (ft.kind == T_LIST) fprintf(g_out, "r.bsl_%s = basalt_list_%s_clone(v.bsl_%s); ", sd->fnames[i], list_elem_suffix(*ft.elemp), sd->fnames[i]);
+        else if (ft.kind == T_STRUCT) fprintf(g_out, "r.bsl_%s = basalt_struct_%s_clone(v.bsl_%s); ", sd->fnames[i], c_struct_tag(ft.sname), sd->fnames[i]);
+        else fprintf(g_out, "r.bsl_%s = v.bsl_%s; ", sd->fnames[i], sd->fnames[i]);
     }
+    fprintf(g_out, "return r; }\n");
+    fprintf(g_out, "void basalt_struct_%s_free(BasaltStruct_%s v) { ", tag, tag);
+    for (int i = 0; i < sd->nfields; i++) {
+        Type ft = sd->ftypes[i];
+        if (ft.kind == T_TEXT) fprintf(g_out, "free(v.bsl_%s.data); ", sd->fnames[i]);
+        else if (ft.kind == T_LIST) fprintf(g_out, "basalt_list_%s_free(v.bsl_%s); ", list_elem_suffix(*ft.elemp), sd->fnames[i]);
+        else if (ft.kind == T_STRUCT) fprintf(g_out, "basalt_struct_%s_free(v.bsl_%s); ", c_struct_tag(ft.sname), sd->fnames[i]);
+    }
+    fprintf(g_out, "}\n");
 }
 static void emit_struct_funcs(void) {
-    for (StructDecl *sd = g_structs; sd; sd = sd->next) {
-        fprintf(g_out, "BasaltStruct_%s basalt_struct_%s_clone(BasaltStruct_%s v) { BasaltStruct_%s r; ", sd->name, sd->name, sd->name, sd->name);
-        for (int i = 0; i < sd->nfields; i++) {
-            Type ft = sd->ftypes[i];
-            if (ft.kind == T_TEXT) fprintf(g_out, "r.bsl_%s = basalt_text_dup_of(v.bsl_%s); ", sd->fnames[i], sd->fnames[i]);
-            else if (ft.kind == T_LIST) fprintf(g_out, "r.bsl_%s = basalt_list_%s_clone(v.bsl_%s); ", sd->fnames[i], list_elem_suffix(*ft.elemp), sd->fnames[i]);
-            else if (ft.kind == T_STRUCT) fprintf(g_out, "r.bsl_%s = basalt_struct_%s_clone(v.bsl_%s); ", sd->fnames[i], ft.sname, sd->fnames[i]);
-            else fprintf(g_out, "r.bsl_%s = v.bsl_%s; ", sd->fnames[i], sd->fnames[i]);
-        }
-        fprintf(g_out, "return r; }\n");
-        fprintf(g_out, "void basalt_struct_%s_free(BasaltStruct_%s v) { ", sd->name, sd->name);
-        for (int i = 0; i < sd->nfields; i++) {
-            Type ft = sd->ftypes[i];
-            if (ft.kind == T_TEXT) fprintf(g_out, "free(v.bsl_%s.data); ", sd->fnames[i]);
-            else if (ft.kind == T_LIST) fprintf(g_out, "basalt_list_%s_free(v.bsl_%s); ", list_elem_suffix(*ft.elemp), sd->fnames[i]);
-            else if (ft.kind == T_STRUCT) fprintf(g_out, "basalt_struct_%s_free(v.bsl_%s); ", ft.sname, sd->fnames[i]);
-        }
-        fprintf(g_out, "}\n");
-    }
+    for (StructDecl *sd = g_structs; sd; sd = sd->next) emit_struct_funcs_one(sd);
+    for (StructDecl *sd = g_ns_structs; sd; sd = sd->next) emit_struct_funcs_one(sd);
     fputc('\n', g_out);
 }
 static void emit_runtime(void) {
@@ -1907,7 +2153,7 @@ static void cg_emit_free_sym(CGSym *s) {
     if (s->type.kind == T_TEXT) {
         fprintf(g_out, "if (%s.data) { free(%s.data); %s.data = NULL; }\n", m, m, m);
     } else if (s->type.kind == T_STRUCT) {
-        fprintf(g_out, "basalt_struct_%s_free(%s); %s = (%s){0};\n", s->type.sname, m, m, c_type(s->type));
+        fprintf(g_out, "basalt_struct_%s_free(%s); %s = (%s){0};\n", c_struct_tag(s->type.sname), m, m, c_type(s->type));
     } else {
         fprintf(g_out, "basalt_list_%s_free(%s); %s.data = NULL; %s.len = 0; %s.cap = 0;\n",
                 list_elem_suffix(*s->type.elemp), m, m, m, m);
@@ -1988,7 +2234,7 @@ static void gen_stmt(Stmt *s) {
                 cg_indent(g_ind);
                 if (cur.kind == T_TEXT) fprintf(g_out, "if (%s.data) free(%s.data);\n", lv.buf, lv.buf);
                 else if (cur.kind == T_LIST) fprintf(g_out, "basalt_list_%s_free(%s);\n", list_elem_suffix(*cur.elemp), lv.buf);
-                else fprintf(g_out, "basalt_struct_%s_free(%s);\n", cur.sname, lv.buf);
+                else fprintf(g_out, "basalt_struct_%s_free(%s);\n", c_struct_tag(cur.sname), lv.buf);
                 cg_indent(g_ind); fprintf(g_out, "%s = _bsl_t%d; }\n", lv.buf, t);
                 g_ind--;
             } else {
@@ -2114,7 +2360,7 @@ static void gen_stmt(Stmt *s) {
                 cg_indent(g_ind); fprintf(g_out, "{ %s _bsl_t%d = (%s); basalt_list_%s_free(_bsl_t%d); }\n", c_type(s->expr->resolved), t, v, list_elem_suffix(*s->expr->resolved.elemp), t);
             } else if (s->expr->resolved.kind == T_STRUCT && expr_produces_fresh(s->expr)) {
                 int t = ++g_cg_temp;
-                cg_indent(g_ind); fprintf(g_out, "{ %s _bsl_t%d = (%s); basalt_struct_%s_free(_bsl_t%d); }\n", c_type(s->expr->resolved), t, v, s->expr->resolved.sname, t);
+                cg_indent(g_ind); fprintf(g_out, "{ %s _bsl_t%d = (%s); basalt_struct_%s_free(_bsl_t%d); }\n", c_type(s->expr->resolved), t, v, c_struct_tag(s->expr->resolved.sname), t);
             } else { cg_indent(g_ind); fprintf(g_out, "(%s);\n", v); }
             break;
         }
@@ -2122,7 +2368,9 @@ static void gen_stmt(Stmt *s) {
 }
 static void gen_function(Func *f) {
     const char *ret = f->is_main ? "void" : c_type(f->ret);
-    const char *name = f->is_main ? "bsl_main_fn" : xasprintf("bsl_fn_%s", f->name);
+    const char *name = f->is_main ? "bsl_main_fn"
+                     : f->ns ? xasprintf("bsl_ns_%s_fn_%s", f->ns, f->name)
+                             : xasprintf("bsl_fn_%s", f->name);
     fprintf(g_out, "static %s %s(", ret, name);
     if (f->is_main) fprintf(g_out, "void");
     for (int i = 0; i < f->nparams; i++)
@@ -2151,6 +2399,10 @@ static void emit_program(const char *outpath) {
         char *v = gen_expr(c->value, 0);
         fprintf(g_out, "#define BSL_CONST_%s (%s)\n", c->name, v);
     }
+    for (Const *c = g_ns_consts; c; c = c->next) {
+        char *v = gen_expr(c->value, 0);
+        fprintf(g_out, "#define BSL_CONST_%s_%s (%s)\n", c->ns, c->name, v);
+    }
     fprintf(g_out, "\n");
     /* prototypes first so functions can call each other in any order */
     for (Func *f = g_funcs; f; f = f->next) {
@@ -2161,8 +2413,16 @@ static void emit_program(const char *outpath) {
             fprintf(g_out, "%s%s %s", i ? ", " : "", c_type(f->params[i].type), g_cg_mangle(f->params[i].name));
         fprintf(g_out, ");\n");
     }
+    for (Func *f = g_ns_funcs; f; f = f->next) {
+        fprintf(g_out, "static %s bsl_ns_%s_fn_%s(", c_type(f->ret), f->ns, f->name);
+        if (!f->nparams) fprintf(g_out, "void");
+        for (int i = 0; i < f->nparams; i++)
+            fprintf(g_out, "%s%s %s", i ? ", " : "", c_type(f->params[i].type), g_cg_mangle(f->params[i].name));
+        fprintf(g_out, ");\n");
+    }
     fprintf(g_out, "\n");
     for (Func *f = g_funcs; f; f = f->next) gen_function(f);
+    for (Func *f = g_ns_funcs; f; f = f->next) gen_function(f);
     fprintf(g_out, "int main(int argc, char **argv) { basalt_set_args(argc, argv); bsl_main_fn(); return 0; }\n");
     fclose(g_out);
 }
@@ -2304,39 +2564,46 @@ static void dump_stmt(Stmt *s, int ind) {
             break;
     }
 }
-static void dump_program_ast(void) {
+static void dump_struct_decl(StructDecl *sd) {
     char tb[64];
+    printf("STRUCT %s ", sd->name);
+    for (int i = 0; i < sd->nfields; i++) {
+        if (i) printf(",");
+        dump_type_str(sd->ftypes[i], tb, sizeof tb);
+        printf("%s:%s", sd->fnames[i], tb);
+    }
+    printf(" @%d:%d\n", sd->tok.line, sd->tok.col);
+}
+static void dump_const_decl(Const *c) {
+    char tb[64];
+    printf("CONST %s ", c->name);
+    dump_type_str(c->type, tb, sizeof tb); printf("%s ", tb);
+    dump_expr(c->value);
+    printf(" @%d:%d\n", c->tok.line, c->tok.col);
+}
+static void dump_func_decl(Func *f) {
+    char tb[64];
+    if (f->is_main) {
+        printf("MAIN @%d:%d\n", f->tok.line, f->tok.col);
+    } else {
+        printf("FUNC %s (", f->name);
+        for (int i = 0; i < f->nparams; i++) {
+            if (i) printf(", ");
+            dump_type_str(f->params[i].type, tb, sizeof tb);
+            printf("%s:%s", f->params[i].name, tb);
+        }
+        dump_type_str(f->ret, tb, sizeof tb);
+        printf(") -> %s @%d:%d\n", tb, f->tok.line, f->tok.col);
+    }
+}
+static void dump_program_ast(void) {
     printf("PROGRAM\n");
-    for (StructDecl *sd = g_structs; sd; sd = sd->next) {
-        printf("STRUCT %s ", sd->name);
-        for (int i = 0; i < sd->nfields; i++) {
-            if (i) printf(",");
-            dump_type_str(sd->ftypes[i], tb, sizeof tb);
-            printf("%s:%s", sd->fnames[i], tb);
-        }
-        printf(" @%d:%d\n", sd->tok.line, sd->tok.col);
-    }
-    for (Const *c = g_consts; c; c = c->next) {
-        printf("CONST %s ", c->name);
-        dump_type_str(c->type, tb, sizeof tb); printf("%s ", tb);
-        dump_expr(c->value);
-        printf(" @%d:%d\n", c->tok.line, c->tok.col);
-    }
-    for (Func *f = g_funcs; f; f = f->next) {
-        if (f->is_main) {
-            printf("MAIN @%d:%d\n", f->tok.line, f->tok.col);
-        } else {
-            printf("FUNC %s (", f->name);
-            for (int i = 0; i < f->nparams; i++) {
-                if (i) printf(", ");
-                dump_type_str(f->params[i].type, tb, sizeof tb);
-                printf("%s:%s", f->params[i].name, tb);
-            }
-            dump_type_str(f->ret, tb, sizeof tb);
-            printf(") -> %s @%d:%d\n", tb, f->tok.line, f->tok.col);
-        }
-        dump_block(f->body, 0);
-    }
+    for (StructDecl *sd = g_structs; sd; sd = sd->next) dump_struct_decl(sd);
+    for (StructDecl *sd = g_ns_structs; sd; sd = sd->next) dump_struct_decl(sd);
+    for (Const *c = g_consts; c; c = c->next) dump_const_decl(c);
+    for (Const *c = g_ns_consts; c; c = c->next) dump_const_decl(c);
+    for (Func *f = g_funcs; f; f = f->next) { dump_func_decl(f); dump_block(f->body, 0); }
+    for (Func *f = g_ns_funcs; f; f = f->next) { dump_func_decl(f); dump_block(f->body, 0); }
 }
 
 static void usage(const char *argv0) {
@@ -2377,7 +2644,7 @@ int main(int argc, char **argv) {
             printf("%d|%d|%d|%s\n", tl.toks[i].kind, tl.toks[i].line, tl.toks[i].col, tl.toks[i].text);
         return g_errors ? 1 : 0;
     }
-    parse_program_file(input, input, 1, 1);
+    parse_program_file(input, input, 1, 1, NULL);
     if (g_dump_ast) {
         if (g_errors) return 1;
         dump_program_ast();

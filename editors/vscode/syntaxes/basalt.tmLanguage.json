@@ -1,0 +1,297 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Basalt",
+  "scopeName": "source.basalt",
+  "fileTypes": [
+    "bsl"
+  ],
+  "comment": "TextMate grammar for the Basalt programming language (.bsl), stage 2.1: structs, nested lists, casts, and the full builtin set. Rule order matters: context-sensitive rules (imports, declaration names, type positions) come before generic keyword rules so they win at the same start position.",
+  "patterns": [
+    {
+      "comment": "Line comment: // to end of line",
+      "name": "comment.line.double-slash.basalt",
+      "match": "//.*$"
+    },
+    {
+      "comment": "import \"file.bsl\" as ns — the namespace alias is optional; the path capture includes its quotes",
+      "match": "\\b(import)\\s+(\"[^\"]*\")(?:\\s+(as)\\s+([A-Za-z_][A-Za-z0-9_]*))?",
+      "captures": {
+        "1": {
+          "name": "keyword.control.import.basalt"
+        },
+        "2": {
+          "name": "string.quoted.double.basalt"
+        },
+        "3": {
+          "name": "keyword.operator.cast.basalt"
+        },
+        "4": {
+          "name": "entity.name.namespace.basalt"
+        }
+      }
+    },
+    {
+      "comment": "make main function (entry point; cannot be called)",
+      "match": "\\b(make)\\s+(main)\\s+(function)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.basalt"
+        },
+        "2": {
+          "name": "keyword.declaration.basalt"
+        },
+        "3": {
+          "name": "keyword.declaration.basalt"
+        }
+      }
+    },
+    {
+      "comment": "make function Name — entity.name.function",
+      "match": "\\b(make)\\s+(function)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.basalt"
+        },
+        "2": {
+          "name": "keyword.declaration.basalt"
+        },
+        "3": {
+          "name": "entity.name.function.basalt"
+        }
+      }
+    },
+    {
+      "comment": "make struct Name — entity.name.struct",
+      "match": "\\b(make)\\s+(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.basalt"
+        },
+        "2": {
+          "name": "keyword.declaration.basalt"
+        },
+        "3": {
+          "name": "entity.name.struct.basalt"
+        }
+      }
+    },
+    {
+      "comment": "make constant NAME — constants use the constant-variable scope",
+      "match": "\\b(make)\\s+(constant)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.basalt"
+        },
+        "2": {
+          "name": "keyword.declaration.basalt"
+        },
+        "3": {
+          "name": "variable.other.constant.basalt"
+        }
+      }
+    },
+    {
+      "comment": "Text literal with \\n \\t \\r \\\" \\\\ escapes (no other escapes exist in Basalt)",
+      "name": "string.quoted.double.basalt",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.basalt",
+          "match": "\\\\[ntr\"\\\\]"
+        }
+      ]
+    },
+    {
+      "comment": "Whole (123) and fraction (1.5) literals",
+      "name": "constant.numeric.decimal.basalt",
+      "match": "\\b\\d+(?:\\.\\d+)?\\b"
+    },
+    {
+      "comment": "list of T, including nested list of list of T (depth <= 2)",
+      "match": "\\b((?:list\\s+of\\s+)+)(whole|small|byte|fraction|truth|text|nothing|[A-Z][A-Za-z0-9_]*)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.basalt"
+        },
+        "2": {
+          "name": "storage.type.basalt"
+        }
+      }
+    },
+    {
+      "comment": "Type annotation after ':' — let bindings, parameters, struct fields, constants. Struct names are PascalCase by convention; ALL-CAPS constant names are not matched here.",
+      "match": "(:)[ \\t]*(whole|small|byte|fraction|truth|text|nothing|[A-Z][A-Za-z0-9_]*)\\b",
+      "captures": {
+        "1": {
+          "name": "punctuation.separator.basalt"
+        },
+        "2": {
+          "name": "storage.type.basalt"
+        }
+      }
+    },
+    {
+      "comment": "Postfix cast: expr as TYPE",
+      "match": "\\b(as)[ \\t]+(whole|small|byte|fraction|truth|text|nothing|[A-Z][A-Za-z0-9_]*)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.cast.basalt"
+        },
+        "2": {
+          "name": "storage.type.basalt"
+        }
+      }
+    },
+    {
+      "name": "keyword.control.conditional.basalt",
+      "match": "\\b(if|else)\\b"
+    },
+    {
+      "name": "keyword.control.loop.basalt",
+      "match": "\\b(while|break|continue)\\b"
+    },
+    {
+      "name": "keyword.control.flow.basalt",
+      "match": "\\b(return)\\b"
+    },
+    {
+      "name": "keyword.control.basalt",
+      "match": "\\b(print)\\b"
+    },
+    {
+      "name": "keyword.declaration.basalt",
+      "match": "\\b(make|let|function|main|constant|struct)\\b"
+    },
+    {
+      "name": "keyword.control.import.basalt",
+      "match": "\\b(import)\\b"
+    },
+    {
+      "name": "keyword.other.basalt",
+      "match": "\\b(list|of)\\b"
+    },
+    {
+      "name": "constant.language.basalt",
+      "match": "\\b(true|false)\\b"
+    },
+    {
+      "name": "keyword.operator.logical.basalt",
+      "match": "\\b(and|or|not)\\b"
+    },
+    {
+      "name": "keyword.operator.cast.basalt",
+      "match": "\\b(as)\\b"
+    },
+    {
+      "comment": "Builtin scalar types",
+      "name": "storage.type.basalt",
+      "match": "\\b(whole|small|byte|fraction|truth|text|nothing)\\b"
+    },
+    {
+      "comment": "All 15 stage-2.1 builtins (reserved names; redefining any is a compile error)",
+      "name": "support.function.builtin.basalt",
+      "match": "\\b(text_length|whole_to_text|fraction_to_text|list_length|list_get|list_push|list_clone|byte_at|text_of_byte|text_slice|read_file|write_file|arg_count|arg_at|exit_with)\\b"
+    },
+    {
+      "comment": "Struct type in a return annotation: -> Name",
+      "match": "(?<=->)[ \\t]*([A-Z][A-Za-z0-9_]*)\\b",
+      "captures": {
+        "1": {
+          "name": "entity.name.type.basalt"
+        }
+      }
+    },
+    {
+      "comment": "Struct literal type name: Point { ... }. Requires a lowercase second character so ALL-CAPS constants (STEP) before a block brace are not mistaken for types.",
+      "match": "\\b([A-Z][a-z][A-Za-z0-9_]*)[ \\t]*(?=\\{)",
+      "captures": {
+        "1": {
+          "name": "entity.name.type.basalt"
+        }
+      }
+    },
+    {
+      "comment": "Function call name before '(' (keywords and builtins are matched earlier and win)",
+      "match": "\\b([a-z_][A-Za-z0-9_]*)(?=[ \\t]*\\()",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.basalt"
+        }
+      }
+    },
+    {
+      "comment": "Qualified namespace call ns.func( — matched before plain field access so the callee gets function scope",
+      "match": "(\\.)[ \\t]*([A-Za-z_][A-Za-z0-9_]*)(?=[ \\t]*\\()",
+      "captures": {
+        "1": {
+          "name": "punctuation.accessor.basalt"
+        },
+        "2": {
+          "name": "entity.name.function.basalt"
+        }
+      }
+    },
+    {
+      "comment": "Field access p.x (no following parenthesis)",
+      "match": "(\\.)[ \\t]*([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "punctuation.accessor.basalt"
+        },
+        "2": {
+          "name": "variable.other.property.basalt"
+        }
+      }
+    },
+    {
+      "name": "keyword.operator.arrow.basalt",
+      "match": "->"
+    },
+    {
+      "name": "keyword.operator.comparison.basalt",
+      "match": "==|!=|<=|>=|<|>"
+    },
+    {
+      "name": "keyword.operator.arithmetic.basalt",
+      "match": "[+\\-*/%]"
+    },
+    {
+      "name": "keyword.operator.assignment.basalt",
+      "match": "="
+    },
+    {
+      "name": "punctuation.section.block.begin.basalt",
+      "match": "\\{"
+    },
+    {
+      "name": "punctuation.section.block.end.basalt",
+      "match": "\\}"
+    },
+    {
+      "name": "punctuation.section.parens.begin.basalt",
+      "match": "\\("
+    },
+    {
+      "name": "punctuation.section.parens.end.basalt",
+      "match": "\\)"
+    },
+    {
+      "name": "punctuation.section.brackets.begin.basalt",
+      "match": "\\["
+    },
+    {
+      "name": "punctuation.section.brackets.end.basalt",
+      "match": "\\]"
+    },
+    {
+      "name": "punctuation.separator.basalt",
+      "match": "[,;:]"
+    },
+    {
+      "comment": "Stray dot (dots before identifiers are matched by the accessor rule above)",
+      "name": "punctuation.accessor.basalt",
+      "match": "\\."
+    }
+  ]
+}

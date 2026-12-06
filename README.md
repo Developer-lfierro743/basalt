@@ -119,7 +119,7 @@ make main function {
 | Output | `print expr` (any scalar or `text`) |
 | Casts | `expr as TYPE` |
 | Operators | `or and not` · `== != < <= > >=` · `+ - * / %` · unary `-` |
-| Imports | `import "path.bsl"` (relative to the importing file) |
+| Imports | `import "path.bsl"` (merge; relative to the importing file) · `import "path.bsl" as Name` (namespaced: `Name.func`, `Name.Struct`, `Name.CONST`) |
 | Structs | `make struct Point { x: whole, y: whole }` · literal `Point { x: 1, y: 2 }` · `p.x`, `p.x = 9` |
 
 **Types:** `whole` (i64) · `small` (i32) · `byte` (u8) · `fraction` (f64) ·
@@ -182,6 +182,24 @@ backends, are documented in [`docs/MEMORY-MODEL.md`](docs/MEMORY-MODEL.md).
   [`docs/wasm-gc-plan.md`](docs/wasm-gc-plan.md).
 - **WebAssembly, Phase B (native Wasm-GC emitter)** — planned for stage 3.
 
+## Editor support
+
+A declarative VS Code extension lives in
+[`editors/vscode/`](editors/vscode/): syntax highlighting for `.bsl`
+(TextMate grammar, qualified names like `Math.Point` included), bracket
+matching and comment toggling, block folding, and snippets. It contains
+no runtime code, and no VSIX is bundled or published — package it
+yourself:
+
+```sh
+cd editors/vscode
+npx @vscode/vsce package            # produces basalt-0.1.0.vsix
+code --install-extension basalt-0.1.0.vsix
+```
+
+Alternatives (development host, copying the folder into your extensions
+directory) are in [`editors/vscode/README.md`](editors/vscode/README.md).
+
 ## Bootstrap roadmap
 
 How does a new language compile itself before it exists? It can't — that is
@@ -191,7 +209,7 @@ the chicken-and-egg problem, and Basalt solves it head-on:
 |---|---|---|
 | 0 | Hand-written C bootstrap compiler (`src/basaltc.c`) emitting C11 + wasm32 | ✅ Done, verified |
 | 1 | Rewrite `basaltc` in Basalt (1a: lists + host IO ✅ · 1b: lexer ✅ parser ✅ checker ✅ codegen ✅) | ✅ Done — fixed-point verified |
-| 2 | Self-hosted compiler is home base (2.0: nested lists ✅ · 2.1: structs ✅, modules next) | In progress |
+| 2 | Self-hosted compiler is home base (2.0: nested lists ✅ · 2.1: structs ✅ · 2.2: modules ✅) | In progress |
 | 3 | Native Wasm-GC emitter; Strata engine host ABI | Planned |
 
 Details, entry/exit criteria, risks, and open questions:
@@ -212,6 +230,8 @@ basalt/
 │   ├── MEMORY-MODEL.md  <- ownership and move rules
 │   ├── ROADMAP.md       <- stages 0-4, backends, risks
 │   └── wasm-gc-plan.md  <- wasm32 Phase A (done) / Wasm-GC Phase B plan
+├── editors/
+│   └── vscode/          <- VS Code extension (grammar + snippets, no bundled VSIX)
 ├── examples/            <- hello.bsl, game_loop.bsl
 ├── tests/               <- bad_*.bsl must fail; good_*.bsl must run
 ├── tools/
@@ -242,24 +262,29 @@ basalt/
 
 ## Project status and known limitations
 
-**Works today (stages 0–2.1, verified by `make test` and `make wasm`):**
-the frozen v0.1 syntax plus stage-2 structs and nested lists; the strict
-checker; both compilers (C bootstrap and self-hosted Basalt — fixed-point
-verified in `make test`); both examples running natively; fourteen
-`bad_*.bsl` programs correctly rejected with matching error lines;
-runnable `good_*.bsl` programs (casts, imports, lists, nested lists,
-structs, host IO, conditional moves) matching expected output; imports
-with exact cycle detection; text byte access and native file/argv host
-builtins; and the Phase-A wasm32 backend from both compilers (lists,
-nested lists, and structs included; file IO/argv trap in the sandbox).
-Lexer, parser, checker, and codegen each have parity harnesses against
-the C compiler (`--tokens`, `--ast`, `--check`, behaviour diffs).
+**Works today (stages 0–2.2, verified by `make test` and `make wasm`):**
+the frozen v0.1 syntax plus stage-2 structs, nested lists, and namespaced
+module imports (`import "x.bsl" as Name` — `Name.func`, `Name.Struct`,
+`Name.CONST`; the plain merge form unchanged); the strict checker; both
+compilers (C bootstrap and self-hosted Basalt — fixed-point verified in
+`make test`); both examples running natively; seventeen `bad_*.bsl`
+programs correctly rejected with matching error lines; runnable
+`good_*.bsl` programs (casts, imports, lists, nested lists, structs,
+modules, host IO, conditional moves) matching expected output; merge and
+namespaced imports with exact cycle detection; text byte access and
+native file/argv host builtins; the Phase-A wasm32 backend from both
+compilers (lists, nested lists, and structs included; file IO/argv trap
+in the sandbox); and the declarative VS Code extension for `.bsl` in
+`editors/vscode/`. Lexer, parser, checker, and codegen each have parity
+harnesses against the C compiler (`--tokens`, `--ast`, `--check`,
+behaviour diffs).
 
 **Not yet implemented:** struct forward references (declare before use),
-list nesting deeper than 2, modules beyond plain `import`, text/list
-constants, a wasm host filesystem/argv, any FFI/host ABI (SDL3/WebGPU-
-style C interop is stage-4 planned work — see `docs/ROADMAP.md`), and a
-Wasm-GC native emitter (stage 3). Next up in stage 2: modules.
+list nesting deeper than 2, deeper module features beyond namespaced
+imports (visibility, re-exports), text/list constants, a wasm host
+filesystem/argv, any FFI/host ABI (SDL3/WebGPU-style C interop is
+stage-4 planned work — see `docs/ROADMAP.md`), and a Wasm-GC native
+emitter (stage 3).
 
 **Known limitations (bugs may exist beyond these):**
 

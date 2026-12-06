@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Basalt extension icon: dark grey faceted rock on transparent ground -->
+  <polygon points="64,10 100,35 114,72 92,114 34,116 14,78 30,33" fill="#2e3440"/>
+  <polygon points="64,10 100,35 64,60" fill="#4c566a"/>
+  <polygon points="64,10 64,60 30,33" fill="#434c5e"/>
+  <polygon points="100,35 114,72 76,78" fill="#3b4252"/>
+  <polygon points="30,33 64,60 44,80 14,78" fill="#3b4252"/>
+  <polygon points="114,72 92,114 56,88 76,78" fill="#2e3440"/>
+  <polygon points="14,78 44,80 34,116" fill="#434c5e"/>
+  <polygon points="44,80 92,114 34,116" fill="#2b303b"/>
+  <polygon points="64,60 76,78 56,88 44,80" fill="#535d75"/>
+</svg>

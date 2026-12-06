@@ -1,0 +1,93 @@
+{
+  "Basalt main function": {
+    "prefix": "main",
+    "body": [
+      "make main function {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Basalt entry point: make main function"
+  },
+  "Basalt function": {
+    "prefix": "function",
+    "body": [
+      "make function ${1:name}(${2:arg}: ${3|whole,small,byte,fraction,truth,text|}) -> ${4|whole,small,byte,fraction,truth,text,nothing|} {",
+      "\treturn $5",
+      "}"
+    ],
+    "description": "Basalt function: make function name(arg: whole) -> whole"
+  },
+  "Basalt struct": {
+    "prefix": "struct",
+    "body": [
+      "make struct ${1:Name} {",
+      "\t${2:field}: ${3|whole,small,byte,fraction,truth,text|}",
+      "\t$0",
+      "}"
+    ],
+    "description": "Basalt struct declaration: make struct Name { field: whole }"
+  },
+  "Basalt if / else if / else": {
+    "prefix": "if",
+    "body": [
+      "if ${1:condition} {",
+      "\t$2",
+      "} else {",
+      "\t$3",
+      "}"
+    ],
+    "description": "Basalt if / else block"
+  },
+  "Basalt while loop": {
+    "prefix": "while",
+    "body": [
+      "while ${1:condition} {",
+      "\t$2",
+      "\t${3:break}",
+      "}"
+    ],
+    "description": "Basalt while loop (break/continue work inside)"
+  },
+  "Basalt let binding": {
+    "prefix": "let",
+    "body": [
+      "let ${1:name}: ${2|whole,small,byte,fraction,truth,text,list of whole,list of text|} = ${3:0}"
+    ],
+    "description": "Basalt let binding: let name: whole = value"
+  },
+  "Basalt import": {
+    "prefix": "import",
+    "body": [
+      "import \"${1:module}.bsl\" as ${2:module}"
+    ],
+    "description": "Basalt import with namespace alias: import \"util.bsl\" as util"
+  },
+  "Basalt print": {
+    "prefix": "print",
+    "body": [
+      "print ${1:expr}"
+    ],
+    "description": "Basalt print statement: print expr"
+  },
+  "Basalt list literal": {
+    "prefix": "list",
+    "body": [
+      "let ${1:xs}: list of ${2|whole,small,byte,fraction,truth,text|} = [${3:1, 2, 3}]"
+    ],
+    "description": "Basalt list of T with a list literal"
+  },
+  "Basalt struct literal": {
+    "prefix": "literal",
+    "body": [
+      "let ${1:p}: ${2:Point} = ${2:Point} { ${3:x}: ${4:0}, ${5:y}: ${6:0} }"
+    ],
+    "description": "Basalt struct literal: let p: Point = Point { x: 0, y: 0 }"
+  },
+  "Basalt constant": {
+    "prefix": "constant",
+    "body": [
+      "make constant ${1:NAME}: ${2|whole,small,byte,fraction,truth|} = ${3:0}"
+    ],
+    "description": "Basalt constant: make constant NAME: whole = value (scalar literals only)"
+  }
+}

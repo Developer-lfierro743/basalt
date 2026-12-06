@@ -84,6 +84,14 @@ test: $(BUILD)/basaltc
 	$(CC) -O2 -std=c11 -o $(BUILD)/good_cond_reassign $(BUILD)/good_cond_reassign.c -lm
 	./$(BUILD)/good_cond_reassign > $(BUILD)/good_cond_reassign.out
 	printf 'hi!\nagain\n' | diff - $(BUILD)/good_cond_reassign.out
+	./$(BUILD)/basaltc tests/good_modules.bsl -o $(BUILD)/good_modules.c
+	$(CC) -O2 -std=c11 -o $(BUILD)/good_modules $(BUILD)/good_modules.c -lm
+	./$(BUILD)/good_modules > $(BUILD)/good_modules.out
+	printf '42\n0\n7\n' | diff - $(BUILD)/good_modules.out
+	./$(BUILD)/basaltc tests/good_ns_list.bsl -o $(BUILD)/good_ns_list.c
+	$(CC) -O2 -std=c11 -o $(BUILD)/good_ns_list $(BUILD)/good_ns_list.c -lm
+	./$(BUILD)/good_ns_list > $(BUILD)/good_ns_list.out
+	printf '5\n9\n' | diff - $(BUILD)/good_ns_list.out
 	@echo "--- stage 1b lexer parity (Basalt lexer vs C --tokens oracle):"
 	./$(BUILD)/basaltc src/bsl/lexer_main.bsl -o $(BUILD)/bsl_lexer.c
 	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_lexer $(BUILD)/bsl_lexer.c -lm
