@@ -210,6 +210,32 @@ make function expand_imports(toks: list of text, dir: text, seen: text, depth: w
     return out
 }
 
+make function is_struct_name(st: list of text, name: text) -> list of text {
+    let i: whole = 2
+    let eof: whole = -1
+    while i < list_length(st) {
+        if tok_kind(st[i]) == 0 {
+            eof = i
+            break
+        }
+        i = i + 1
+    }
+    if eof < 0 {
+        st[1] = "0"
+        return st
+    }
+    let j: whole = eof + 1
+    while j < list_length(st) {
+        if st[j] == name {
+            st[1] = "1"
+            return st
+        }
+        j = j + 1
+    }
+    st[1] = "0"
+    return st
+}
+
 make function parse_type(st: list of text) -> list of text {
     let p: whole = parse_int(st[0])
     if tok_kind(st[p + 2]) == 24 {
@@ -224,6 +250,12 @@ make function parse_type(st: list of text) -> list of text {
     let ok: truth = false
     if word == "whole" or word == "small" or word == "byte" or word == "fraction" or word == "truth" or word == "text" or word == "nothing" {
         ok = true
+    }
+    if not ok {
+        st = is_struct_name(st, text_slice(word, 0, text_length(word)))
+        if st[1] == "1" {
+            ok = true
+        }
     }
     if not ok {
         print "error: expected a type name at " + whole_to_text(tok_line(st[p + 2])) + ":" + whole_to_text(tok_col(st[p + 2]))
@@ -280,7 +312,41 @@ make function parse_primary(st: list of text) -> list of text {
         res = tok_text(st[p + 2])
         st = adv(st)
         let pc: whole = parse_int(st[0])
-        if tok_kind(st[pc + 2]) == 26 {
+        let isstruct: truth = false
+        if tok_kind(st[pc + 2]) == 28 {
+            st = is_struct_name(st, text_slice(res, 0, text_length(res)))
+            if st[1] == "1" {
+                isstruct = true
+            }
+        }
+        if isstruct {
+            st = adv(st)
+            res = res + " { "
+            let first2: truth = true
+            let pfl: whole = parse_int(st[0])
+            while tok_kind(st[pfl + 2]) != 29 {
+                let pfn: whole = parse_int(st[0])
+                let fname2: text = tok_text(st[pfn + 2])
+                st = adv(st)
+                st = expect_kind(st, 33, "':' after the struct field name")
+                st = parse_expr(st)
+                let fval: text = st[1]
+                if not first2 {
+                    res = res + ", "
+                }
+                first2 = false
+                res = res + fname2 + ": " + fval
+                let pcm: whole = parse_int(st[0])
+                if tok_kind(st[pcm + 2]) == 32 {
+                    st = adv(st)
+                } else {
+                    break
+                }
+                pfl = parse_int(st[0])
+            }
+            st = expect_kind(st, 29, "'}' after struct literal fields")
+            res = res + " }"
+        } else if tok_kind(st[pc + 2]) == 26 {
             st = adv(st)
             res = res + "("
             let first: truth = true
@@ -319,6 +385,12 @@ make function parse_primary(st: list of text) -> list of text {
             let idx: text = st[1]
             st = expect_kind(st, 31, "']' after the index")
             res = res + "[" + idx + "]"
+        } else if pk == 49 {
+            st = adv(st)
+            let pf3: whole = parse_int(st[0])
+            let fname3: text = tok_text(st[pf3 + 2])
+            st = adv(st)
+            res = res + "." + fname3
         } else if pk == 21 {
             st = adv(st)
             st = parse_type(st)
@@ -575,6 +647,33 @@ make function parse_stmt(st: list of text, ind: whole) -> list of text {
                 let ev: text = st[1]
                 st[1] = indt + "EXPR " + ev
             }
+        } else if k2 == 49 {
+            let savep2: whole = p
+            st = adv(st)
+            let path: text = name2
+            while true {
+                let pd2: whole = parse_int(st[0])
+                if tok_kind(st[pd2 + 2]) != 49 {
+                    break
+                }
+                st = adv(st)
+                let pf4: whole = parse_int(st[0])
+                let fname4: text = tok_text(st[pf4 + 2])
+                st = adv(st)
+                path = path + "." + fname4
+            }
+            let pa2: whole = parse_int(st[0])
+            if tok_kind(st[pa2 + 2]) == 35 {
+                st = adv(st)
+                st = parse_expr(st)
+                let fv: text = st[1]
+                st[1] = indt + "FIELD_ASSIGN " + path + " = " + fv
+            } else {
+                st[0] = whole_to_text(savep2)
+                st = parse_expr(st)
+                let ev3: text = st[1]
+                st[1] = indt + "EXPR " + ev3
+            }
         } else {
             st = parse_expr(st)
             let ev2: text = st[1]
@@ -627,6 +726,7 @@ make function parse_block(st: list of text, ind: whole) -> list of text {
 
 make function parse_program(st: list of text) -> list of text {
     let out: text = "PROGRAM"
+    let sout: text = ""
     let cout: text = ""
     let fout: text = ""
     while true {
@@ -646,7 +746,41 @@ make function parse_program(st: list of text) -> list of text {
         st = adv(st)
         let pw: whole = parse_int(st[0])
         let wk: whole = tok_kind(st[pw + 2])
-        if wk == 8 {
+        if wk == 48 {
+            st = adv(st)
+            let psn: whole = parse_int(st[0])
+            let sname: text = tok_text(st[psn + 2])
+            let sline: whole = tok_line(st[psn + 2])
+            let scol: whole = tok_col(st[psn + 2])
+            st = adv(st)
+            st = expect_kind(st, 28, "'{' to start the struct fields")
+            let fields: text = ""
+            let firstf: truth = true
+            while true {
+                let pf2: whole = parse_int(st[0])
+                let fk: whole = tok_kind(st[pf2 + 2])
+                if fk == 29 or fk == 0 {
+                    break
+                }
+                let fname: text = tok_text(st[pf2 + 2])
+                st = adv(st)
+                st = expect_kind(st, 33, "':' and a type for the struct field")
+                st = parse_type(st)
+                let fty: text = st[1]
+                if not firstf {
+                    fields = fields + ","
+                }
+                firstf = false
+                fields = fields + fname + ":" + fty
+                let pc2: whole = parse_int(st[0])
+                if tok_kind(st[pc2 + 2]) == 32 {
+                    st = adv(st)
+                }
+            }
+            st = expect_kind(st, 29, "'}' to close the struct fields")
+            sout = sout + "\nSTRUCT " + text_slice(sname, 0, text_length(sname)) + " " + fields + " @" + whole_to_text(sline) + ":" + whole_to_text(scol)
+            list_push(st, sname)
+        } else if wk == 8 {
             st = adv(st)
             let pn: whole = parse_int(st[0])
             let cname: text = tok_text(st[pn + 2])
@@ -717,7 +851,7 @@ make function parse_program(st: list of text) -> list of text {
             exit_with(1)
         }
     }
-    st[1] = out + cout + fout
+    st[1] = out + sout + cout + fout
     return st
 }
 

@@ -11,6 +11,22 @@ breaking language changes bump the minor version until 1.0.
 
 ## [Unreleased]
 
+### Stage 2.1 — structs
+
+- **`make struct Name { field: type ... }`** in both compilers:
+  struct types, literals (`Point { x: 1, y: 2 }` — every field exactly
+  once), field access (`p.x`, deep-copying owned fields), field
+  assignment (`p.x = 9`, also nested paths `a.b.c = v`), structs as
+  parameters/returns/list elements. Declare-before-use enforced by
+  both parsers; containment cycles, duplicate fields, unknown fields,
+  and missing literal fields are compile errors in both checkers.
+- Ownership: structs move like `text`/lists; generated per-struct
+  clone/free functions handle owned fields recursively (native + wasm).
+- Tests: `good_structs.bsl` across parser/checker/codegen parity and
+  wasm; `bad_struct_field.bsl`, `bad_struct_missing.bsl` rejected by
+  both checkers with matching error lines. Fixed-point remains green.
+- Next in Stage 2: modules (namespaced imports).
+
 ### Stage 2.0 — nested lists (depth 2)
 
 - **`list of list of T`** in both compilers: literals, indexing

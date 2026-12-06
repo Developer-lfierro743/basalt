@@ -42,6 +42,7 @@ to grow until a real program proves it is needed.
 | `text`    | owned string       | heap struct |
 | `nothing` | no value (void)    | `void`      |
 | `list of T` | owned list (T = any value type except `list`/`nothing`) | heap array |
+| `Name` (declared struct) | owned struct value | C struct |
 
 There is **no null value** in Basalt. Absence must be modelled explicitly
 (stage 2+ will design sum/option types; stage 0 simply has no way to say
@@ -71,6 +72,28 @@ make main function {                     // exactly one per program
 - Constants (stage 0/1a): `whole`/`small`/`byte`/`fraction`/`truth` only, value
   must be a literal (optionally negated or cast literal). Text and list
   constants are a later stage and are rejected today.
+
+**Structs (stage 2.1):**
+
+```basalt
+make struct Point {
+    x: whole
+    y: whole
+}
+
+let p: Point = Point { x: 1, y: 2 }   // literal: every field exactly once
+print p.x                              // field access (owned fields copy)
+p.x = 9                                // field assignment
+```
+
+- Structs must be declared before use (field types included); a struct
+  cannot contain itself directly or indirectly (containment cycles are
+  compile errors). Duplicate field names and empty structs are errors.
+- Struct values are owned like `text`/lists: assignment, passing, and
+  returning move them. Field reads of owned fields (`text`, lists,
+  structs) return deep copies; scalar fields copy by value.
+- Lists of structs work (`list of Point`); indexing returns a deep copy
+  of the element.
 
 ## 5. Statements
 
@@ -219,7 +242,7 @@ make main function {
 | `list of T` (literals, indexing, push/length/get) | ✔ stage 1a | |
 | `list of list of T` (depth ≤ 2, deep-copy on index) | ✔ stage 2.0 | deeper nesting later |
 | Text byte access + file/argv host builtins | ✔ stage 1a (native IO; wasm traps) | wasm host FS |
-| Structs/records | — | stage 2.1 design |
+| Structs/records | ✔ stage 2.1 (declare-before-use, acyclic containment) | forward refs later |
 | Imports (merge model) | ✔ | modules/namespaces stage 2 |
 | Constants: scalar literals | ✔ | text constants later |
 | Native C11 backend | ✔ verified | |

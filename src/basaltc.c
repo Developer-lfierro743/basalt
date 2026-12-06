@@ -71,15 +71,17 @@ static void diag(const char *file, int line, int col, const char *fmt, ...) {
 }
 
 /* ---------- types ---------- */
-enum { T_ERROR=0, T_WHOLE, T_SMALL, T_BYTE, T_FRACTION, T_TRUTH, T_TEXT, T_NOTHING, T_LIST };
+enum { T_ERROR=0, T_WHOLE, T_SMALL, T_BYTE, T_FRACTION, T_TRUTH, T_TEXT, T_NOTHING, T_LIST, T_STRUCT };
 typedef struct Type Type;
-struct Type { int kind; Type *elemp; }; /* elemp: element type for T_LIST, else NULL */
-static Type mk_type(int kind) { Type t; t.kind = kind; t.elemp = NULL; return t; }
-static Type mk_list(Type elem) { Type t; t.kind = T_LIST; Type *p = xmalloc(sizeof *p); *p = elem; t.elemp = p; return t; }
+struct Type { int kind; Type *elemp; const char *sname; }; /* elemp: element type for T_LIST; sname: struct name for T_STRUCT */
+static Type mk_type(int kind) { Type t; t.kind = kind; t.elemp = NULL; t.sname = NULL; return t; }
+static Type mk_list(Type elem) { Type t; t.kind = T_LIST; Type *p = xmalloc(sizeof *p); *p = elem; t.elemp = p; t.sname = NULL; return t; }
+static Type mk_struct(const char *name) { Type t; t.kind = T_STRUCT; t.elemp = NULL; t.sname = name; return t; }
 static int type_equal(Type a, Type b) {
     if (a.kind != b.kind) return 0;
-    if (a.kind != T_LIST) return 1;
-    return type_equal(*a.elemp, *b.elemp);
+    if (a.kind == T_LIST) return type_equal(*a.elemp, *b.elemp);
+    if (a.kind == T_STRUCT) return !strcmp(a.sname, b.sname);
+    return 1;
 }
 /* list nesting depth (0 for non-lists) and innermost base kind */
 static int type_list_depth(Type t) { int d = 0; while (t.kind == T_LIST) { d++; t = *t.elemp; } return d; }
@@ -88,13 +90,14 @@ static int type_innermost(Type t) { while (t.kind == T_LIST) t = *t.elemp; retur
 static int type_valid_deep(Type t) {
     int k = type_innermost(t);
     if (type_list_depth(t) > 2) return 0;
-    return k == T_WHOLE || k == T_SMALL || k == T_BYTE || k == T_FRACTION || k == T_TRUTH || k == T_TEXT;
+    return k == T_WHOLE || k == T_SMALL || k == T_BYTE || k == T_FRACTION || k == T_TRUTH || k == T_TEXT || k == T_STRUCT;
 }
 static const char *type_name(Type t) {
     switch (t.kind) {
         case T_WHOLE: return "whole"; case T_SMALL: return "small"; case T_BYTE: return "byte";
         case T_FRACTION: return "fraction"; case T_TRUTH: return "truth"; case T_TEXT: return "text";
         case T_NOTHING: return "nothing"; case T_LIST: return "list";
+        case T_STRUCT: return t.sname;
         default: return "<error>";
     }
 }
@@ -109,7 +112,8 @@ enum {
     TK_AND, TK_OR, TK_NOT, TK_AS, TK_TRUE, TK_FALSE, TK_LIST, TK_OF,
     TK_LPAREN, TK_RPAREN, TK_LBRACE, TK_RBRACE, TK_LBRACKET, TK_RBRACKET, TK_COMMA, TK_COLON, TK_SEMI,
     TK_ASSIGN, TK_EQ, TK_NE, TK_LT, TK_LE, TK_GT, TK_GE,
-    TK_PLUS, TK_MINUS, TK_STAR, TK_SLASH, TK_PERCENT, TK_ARROW
+    TK_PLUS, TK_MINUS, TK_STAR, TK_SLASH, TK_PERCENT, TK_ARROW,
+    TK_STRUCT, TK_DOT
 };
 typedef struct {
     int kind; char *text;          /* ident text / decoded string literal */
@@ -128,7 +132,7 @@ static const struct { const char *word; int kind; } KEYWORDS[] = {
     {"let",TK_LET},{"if",TK_IF},{"else",TK_ELSE},{"while",TK_WHILE},{"return",TK_RETURN},
     {"print",TK_PRINT},{"break",TK_BREAK},{"continue",TK_CONTINUE},{"import",TK_IMPORT},
     {"and",TK_AND},{"or",TK_OR},{"not",TK_NOT},{"as",TK_AS},{"true",TK_TRUE},
-    {"false",TK_FALSE},{"list",TK_LIST},{"of",TK_OF},{NULL,0}
+    {"false",TK_FALSE},{"list",TK_LIST},{"of",TK_OF},{"struct",TK_STRUCT},{NULL,0}
 };
 
 static char *read_whole_file(const char *path, const char *from_file, int line, int col) {
@@ -206,6 +210,7 @@ static TokenList lex_file(const char *path, const char *from_file, int fl, int f
             case '*': t.kind = TK_STAR; break;
             case '/': t.kind = TK_SLASH; break;
             case '%': t.kind = TK_PERCENT; break;
+            case '.': t.kind = TK_DOT; break;
             case '=':
                 if (src[pos]=='=') { ADV(); t.kind = TK_EQ; t.text = xstrdup("=="); } else t.kind = TK_ASSIGN;
                 break;
@@ -234,19 +239,21 @@ static TokenList lex_file(const char *path, const char *from_file, int fl, int f
 }
 
 /* ---------- AST ---------- */
-enum { E_WHOLE_LIT, E_FRACTION_LIT, E_TEXT_LIT, E_TRUTH_LIT, E_VAR, E_CALL, E_BINOP, E_UNOP, E_CAST, E_LIST_LIT, E_INDEX };
+enum { E_WHOLE_LIT, E_FRACTION_LIT, E_TEXT_LIT, E_TRUTH_LIT, E_VAR, E_CALL, E_BINOP, E_UNOP, E_CAST, E_LIST_LIT, E_INDEX, E_STRUCT_LIT, E_FIELD };
 enum { OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE, OP_AND, OP_OR, OP_NOT, OP_NEG };
 typedef struct Expr {
     int kind; int op; Token tok;
     int64_t ival; double fval; int bval; char *text; /* var name / call name / text literal */
     Type cast_type; Type resolved;
+    char **fields; int nfields;      /* E_STRUCT_LIT field names (parallel to args) */
     struct Expr *left, *right;
     struct Expr **args; int nargs;
 } Expr;
-enum { S_LET, S_ASSIGN, S_INDEX_ASSIGN, S_IF, S_WHILE, S_RETURN, S_PRINT, S_BREAK, S_CONTINUE, S_EXPR };
+enum { S_LET, S_ASSIGN, S_INDEX_ASSIGN, S_FIELD_ASSIGN, S_IF, S_WHILE, S_RETURN, S_PRINT, S_BREAK, S_CONTINUE, S_EXPR };
 typedef struct Stmt {
     int kind; Token tok;
-    char *name; Type type;           /* let / assign */
+    char *name; Type type;           /* let / assign / field-assign root */
+    char **path; int npath;          /* S_FIELD_ASSIGN: field chain after root */
     Expr *expr;
     Expr *expr2;                     /* index-assign: index expr (value is in expr2) */
     struct Stmt *body;               /* block, or if/while body */
@@ -265,6 +272,16 @@ typedef struct Func {
 typedef struct Const { char *name; Type type; Expr *value; Token tok; struct Const *next; } Const;
 
 static Func *g_funcs = NULL, *g_funcs_tail = NULL;
+typedef struct StructDecl {
+    char *name; char **fnames; Type *ftypes; int nfields; Token tok;
+    int state; /* checker DFS: 0 unvisited, 1 visiting, 2 done */
+    struct StructDecl *next;
+} StructDecl;
+static StructDecl *g_structs = NULL, *g_structs_tail = NULL;
+static StructDecl *find_struct(const char *name) {
+    for (StructDecl *s = g_structs; s; s = s->next) if (!strcmp(s->name, name)) return s;
+    return NULL;
+}
 static Const *g_consts = NULL, *g_consts_tail = NULL;
 
 static Expr *new_expr(int kind, Token tok) { Expr *e = xmalloc(sizeof *e); memset(e,0,sizeof *e); e->kind = kind; e->tok = tok; e->resolved = mk_type(T_ERROR); return e; }
@@ -305,7 +322,8 @@ static Type parse_type(Parser *p) {
     if (!strcmp(t->text,"truth")) return mk_type(T_TRUTH);
     if (!strcmp(t->text,"text")) return mk_type(T_TEXT);
     if (!strcmp(t->text,"nothing")) return mk_type(T_NOTHING);
-    p_err(p, t, "unknown type '%s' (whole, small, byte, fraction, truth, text, nothing)", t->text);
+    if (find_struct(t->text)) return mk_struct(t->text);
+    p_err(p, t, "unknown type '%s' (whole, small, byte, fraction, truth, text, nothing, or a declared struct name)", t->text);
     return mk_type(T_ERROR);
 }
 
@@ -352,6 +370,24 @@ static Expr *parse_primary(Parser *p) {
                     }
                 }
                 p_expect(p, TK_RPAREN, "')' after call arguments");
+            } else if (p_peek(p)->kind == TK_LBRACE && find_struct(t->text)) {
+                p_next(p); /* '{' */
+                e = new_expr(E_STRUCT_LIT, *t); e->text = t->text;
+                int cap = 0;
+                if (p_peek(p)->kind != TK_RBRACE) {
+                    for (;;) {
+                        Token *fnm = p_peek(p);
+                        if (fnm->kind == TK_IDENT) p_next(p);
+                        else p_err(p, fnm, "expected a field name in struct literal");
+                        p_expect(p, TK_COLON, "':' after the struct field name");
+                        if (e->nargs == cap) { cap = cap ? cap*2 : 4; e->args = xrealloc(e->args, cap*sizeof(Expr*)); e->fields = xrealloc(e->fields, cap*sizeof(char*)); }
+                        e->fields[e->nargs] = fnm->text;
+                        e->args[e->nargs++] = parse_expr(p);
+                        e->nfields = e->nargs;
+                        if (!p_accept(p, TK_COMMA)) break;
+                    }
+                }
+                p_expect(p, TK_RBRACE, "'}' after struct literal fields");
             } else { e = new_expr(E_VAR, *t); e->text = t->text; }
             break;
         }
@@ -368,6 +404,16 @@ static Expr *parse_primary(Parser *p) {
             idx->right = parse_expr(p);
             p_expect(p, TK_RBRACKET, "']' after the index");
             e = idx;
+            continue;
+        }
+        if (p_peek(p)->kind == TK_DOT) {
+            Token *dt = p_next(p);
+            Expr *fld = new_expr(E_FIELD, *dt);
+            fld->left = e;
+            Token *fnm = p_peek(p);
+            if (fnm->kind == TK_IDENT) { p_next(p); fld->text = fnm->text; }
+            else { p_err(p, fnm, "expected a field name after '.'"); fld->text = xstrdup("_"); }
+            e = fld;
             continue;
         }
         if (p_peek(p)->kind == TK_AS) {
@@ -477,6 +523,29 @@ static Stmt *parse_stmt(Parser *p) {
                     s = new_stmt(S_EXPR, *t);
                     s->expr = parse_expr(p);
                 }
+            } else if (p->pos + 1 < p->tl.n && p->tl.toks[p->pos+1].kind == TK_DOT) {
+                /* tentative field-assignment: name.field.field = value */
+                int save = p->pos;
+                p_next(p); /* name */
+                char **path = NULL; int npath = 0, pcap = 0;
+                while (p_peek(p)->kind == TK_DOT) {
+                    p_next(p); /* '.' */
+                    Token *fnm = p_peek(p);
+                    if (fnm->kind == TK_IDENT) p_next(p);
+                    else { p_err(p, fnm, "expected a field name after '.'"); fnm = fnm; }
+                    if (npath == pcap) { pcap = pcap ? pcap*2 : 4; path = xrealloc(path, pcap*sizeof(char*)); }
+                    path[npath++] = fnm->text;
+                }
+                if (p_peek(p)->kind == TK_ASSIGN) {
+                    p_next(p); /* '=' */
+                    s = new_stmt(S_FIELD_ASSIGN, *t); s->name = t->text;
+                    s->path = path; s->npath = npath;
+                    s->expr = parse_expr(p);
+                } else {
+                    p->pos = save; /* not an assignment: reparse as expression */
+                    s = new_stmt(S_EXPR, *t);
+                    s->expr = parse_expr(p);
+                }
             } else {
                 s = new_stmt(S_EXPR, *t);
                 s->expr = parse_expr(p);
@@ -543,6 +612,34 @@ static void parse_program_file(const char *path, const char *from_file, int fl, 
         }
         p_next(&p); /* make */
         Token *what = p_peek(&p);
+        if (what->kind == TK_STRUCT) {
+            p_next(&p);
+            StructDecl *sd = xmalloc(sizeof *sd); memset(sd,0,sizeof *sd); sd->tok = *what;
+            Token *nm = p_peek(&p);
+            if (nm->kind == TK_IDENT) { p_next(&p); sd->name = nm->text; sd->tok = *nm; }
+            else { p_err(&p, nm, "expected a struct name after 'make struct'"); sd->name = xstrdup("_"); }
+            p_expect(&p, TK_LBRACE, "'{' to start the struct fields");
+            int fcap = 0;
+            while (p_peek(&p)->kind != TK_RBRACE && p_peek(&p)->kind != TK_EOF) {
+                Token *fnm = p_peek(&p);
+                if (fnm->kind != TK_IDENT) { p_err(&p, fnm, "expected a field name in struct '%s'", sd->name); p_next(&p); continue; }
+                p_next(&p);
+                p_expect(&p, TK_COLON, "':' and a type for the struct field");
+                Type ft = parse_type(&p);
+                if (sd->nfields == fcap) { fcap = fcap ? fcap*2 : 4; sd->fnames = xrealloc(sd->fnames, fcap*sizeof(char*)); sd->ftypes = xrealloc(sd->ftypes, fcap*sizeof(Type)); }
+                sd->fnames[sd->nfields] = fnm->text;
+                sd->ftypes[sd->nfields] = ft;
+                sd->nfields++;
+                p_accept(&p, TK_COMMA);
+            }
+            p_expect(&p, TK_RBRACE, "'}' to close the struct fields");
+            if (find_struct(sd->name))
+                diag(sd->tok.file, sd->tok.line, sd->tok.col, "duplicate struct '%s'", sd->name);
+            else {
+                if (!g_structs) g_structs = sd; else g_structs_tail->next = sd; g_structs_tail = sd;
+            }
+            continue;
+        }
         if (what->kind == TK_CONSTANT) {
             p_next(&p);
             Const *c = xmalloc(sizeof *c); memset(c,0,sizeof *c); c->tok = *what;
@@ -645,6 +742,12 @@ static int snap_get(const Snap *sn, Sym *target, int *init, int *moved) {
 }
 
 static void check_type_supported(Type t, Token *tok, const char *what, int allow_nothing) {
+    Type inner = t;
+    while (inner.kind == T_LIST) inner = *inner.elemp;
+    if (inner.kind == T_STRUCT && !find_struct(inner.sname)) {
+        diag(tok->file, tok->line, tok->col, "unknown struct type '%s' for %s", inner.sname, what);
+        return;
+    }
     if (t.kind == T_LIST) {
         if (type_list_depth(t) > 2)
             diag(tok->file, tok->line, tok->col, "lists nested more than 2 deep are not supported yet: %s cannot use it", what);
@@ -717,7 +820,7 @@ static Type check_expr_expected(Expr *e, int consume, Type expected) {
     g_expected = saved;
     return r;
 }
-static int type_owned_kind(int k) { return k == T_TEXT || k == T_LIST; }
+static int type_owned_kind(int k) { return k == T_TEXT || k == T_LIST || k == T_STRUCT; }
 static const struct { const char *name; int param; int ret; } BUILTINS[] = {
     {"text_length", T_TEXT, T_WHOLE},
     {"whole_to_text", T_WHOLE, T_TEXT},
@@ -862,7 +965,9 @@ static Type check_expr(Expr *e, int consume) {
         case E_CAST: {
             Type ot = check_expr_expected(e->left, consume, e->cast_type);
             check_type_supported(e->cast_type, &e->tok, "a cast", 0);
-            if (e->cast_type.kind == T_LIST || ot.kind == T_LIST)
+            if (e->cast_type.kind == T_STRUCT || ot.kind == T_STRUCT)
+                diag(e->tok.file, e->tok.line, e->tok.col, "cannot cast struct values (construct them with a struct literal)");
+            else if (e->cast_type.kind == T_LIST || ot.kind == T_LIST)
                 diag(e->tok.file, e->tok.line, e->tok.col, "cannot cast list values (lists are built with [ ... ] and list_push)");
             else if (e->cast_type.kind == T_TEXT && ot.kind != T_TEXT && ot.kind != T_ERROR)
                 diag(e->tok.file, e->tok.line, e->tok.col, "cannot cast %s to text (use whole_to_text or fraction_to_text)", type_name(ot));
@@ -941,6 +1046,54 @@ static Type check_expr(Expr *e, int consume) {
             if (!type_valid_deep(mk_list(elem)))
                 diag(e->tok.file, e->tok.line, e->tok.col, "lists cannot hold %s values", type_name(elem));
             r = mk_list(elem);
+            break;
+        }
+        case E_STRUCT_LIT: {
+            StructDecl *sd = find_struct(e->text);
+            if (!sd) {
+                diag(e->tok.file, e->tok.line, e->tok.col, "unknown struct '%s'", e->text);
+                r = mk_type(T_ERROR);
+                break;
+            }
+            for (int i = 0; i < e->nargs; i++) {
+                int fi = -1;
+                for (int j = 0; j < sd->nfields; j++) if (!strcmp(sd->fnames[j], e->fields[i])) fi = j;
+                for (int j = 0; j < i; j++) if (!strcmp(e->fields[j], e->fields[i]))
+                    diag(e->args[i]->tok.file, e->args[i]->tok.line, e->args[i]->tok.col, "duplicate field '%s' in struct literal", e->fields[i]);
+                if (fi < 0) {
+                    diag(e->args[i]->tok.file, e->args[i]->tok.line, e->args[i]->tok.col, "struct '%s' has no field '%s'", sd->name, e->fields[i]);
+                    check_expr(e->args[i], 0);
+                    continue;
+                }
+                Type ft = sd->ftypes[fi];
+                Type at = check_expr_expected(e->args[i], type_owned_kind(ft.kind), ft);
+                if (at.kind != T_ERROR) type_compatible(ft, at, e->args[i], &e->args[i]->tok);
+            }
+            for (int j = 0; j < sd->nfields; j++) {
+                int found = 0;
+                for (int i = 0; i < e->nargs; i++) if (!strcmp(e->fields[i], sd->fnames[j])) found = 1;
+                if (!found)
+                    diag(e->tok.file, e->tok.line, e->tok.col, "struct literal for '%s' is missing field '%s'", sd->name, sd->fnames[j]);
+            }
+            r = mk_struct(sd->name);
+            break;
+        }
+        case E_FIELD: {
+            Type lt = check_expr_expected(e->left, 0, mk_type(T_ERROR));
+            if (lt.kind == T_STRUCT) {
+                StructDecl *sd = find_struct(lt.sname);
+                int fi = -1;
+                if (sd) for (int j = 0; j < sd->nfields; j++) if (!strcmp(sd->fnames[j], e->text)) fi = j;
+                if (fi >= 0) r = sd->ftypes[fi];
+                else {
+                    diag(e->tok.file, e->tok.line, e->tok.col, "struct '%s' has no field '%s'", lt.sname, e->text);
+                    r = mk_type(T_ERROR);
+                }
+            } else {
+                if (lt.kind != T_ERROR)
+                    diag(e->tok.file, e->tok.line, e->tok.col, "cannot access a field on a %s value (only structs have fields)", type_name(lt));
+                r = mk_type(T_ERROR);
+            }
             break;
         }
         case E_INDEX: {
@@ -1038,6 +1191,41 @@ static void check_stmt(Stmt *s) {
             if (vt.kind != T_ERROR) type_compatible(elem, vt, s->expr2, &s->tok);
             break;
         }
+        case S_FIELD_ASSIGN: {
+            Sym *target = sym_lookup(s->name);
+            if (!target) {
+                diag(s->tok.file, s->tok.line, s->tok.col, "field assignment to unknown variable '%s'", s->name);
+                check_expr(s->expr, 0); break;
+            }
+            if (target->is_const) {
+                diag(s->tok.file, s->tok.line, s->tok.col, "cannot field-assign constant '%s'", s->name);
+                check_expr(s->expr, 0); break;
+            }
+            if (!target->init)
+                diag(s->tok.file, s->tok.line, s->tok.col, "variable '%s' is used before it has been assigned a value", s->name);
+            if (target->moved)
+                diag(s->tok.file, s->tok.line, s->tok.col, "variable '%s' is used after it was moved; assign it a new value first", s->name);
+            Type cur = target->type;
+            for (int i = 0; i < s->npath; i++) {
+                if (cur.kind != T_STRUCT) {
+                    diag(s->tok.file, s->tok.line, s->tok.col, "cannot access a field on a %s value (only structs have fields)", type_name(cur));
+                    cur = mk_type(T_ERROR);
+                    break;
+                }
+                StructDecl *sd = find_struct(cur.sname);
+                int fi = -1;
+                if (sd) for (int j = 0; j < sd->nfields; j++) if (!strcmp(sd->fnames[j], s->path[i])) fi = j;
+                if (fi < 0) {
+                    diag(s->tok.file, s->tok.line, s->tok.col, "struct '%s' has no field '%s'", cur.sname, s->path[i]);
+                    cur = mk_type(T_ERROR);
+                    break;
+                }
+                cur = sd->ftypes[fi];
+            }
+            Type vt = check_expr_expected(s->expr, type_owned_kind(cur.kind), cur);
+            if (vt.kind != T_ERROR && cur.kind != T_ERROR) type_compatible(cur, vt, s->expr, &s->tok);
+            break;
+        }
         case S_IF: {
             Type ct = check_expr(s->expr, 0);
             if (ct.kind != T_TRUTH && ct.kind != T_ERROR)
@@ -1123,6 +1311,8 @@ static void check_stmt(Stmt *s) {
             Type pt = check_expr_expected(s->expr, 0, mk_type(T_ERROR));
             if (pt.kind == T_NOTHING)
                 diag(s->tok.file, s->tok.line, s->tok.col, "cannot print a nothing value");
+            else if (pt.kind == T_STRUCT)
+                diag(s->tok.file, s->tok.line, s->tok.col, "cannot print a struct value (print its fields instead)");
             else if (pt.kind == T_LIST)
                 diag(s->tok.file, s->tok.line, s->tok.col, "cannot print a list (print list_length(xs) or individual elements with xs[i])");
             break;
@@ -1143,6 +1333,21 @@ static int const_value_ok(Expr *e) {
     if (e->kind == E_WHOLE_LIT || e->kind == E_FRACTION_LIT || e->kind == E_TRUTH_LIT) return 1;
     if (e->kind == E_UNOP && e->op == OP_NEG && e->left) return const_value_ok(e->left);
     if (e->kind == E_CAST && e->left) return const_value_ok(e->left);
+    return 0;
+}
+static int struct_cycle_dfs(StructDecl *sd) {
+    if (sd->state == 2) return 0;
+    if (sd->state == 1) return 1;
+    sd->state = 1;
+    for (int i = 0; i < sd->nfields; i++) {
+        Type it = sd->ftypes[i];
+        while (it.kind == T_LIST) it = *it.elemp;
+        if (it.kind == T_STRUCT) {
+            StructDecl *sub = find_struct(it.sname);
+            if (sub && struct_cycle_dfs(sub)) return 1;
+        }
+    }
+    sd->state = 2;
     return 0;
 }
 static void check_program(void) {
@@ -1169,6 +1374,19 @@ static void check_program(void) {
     }
     if (mains == 0)
         diag(g_input_path ? g_input_path : "<input>", 1, 1, "missing entry point: a Basalt program needs exactly one 'make main function { ... }'");
+    /* struct declarations: fields well-formed, containment acyclic */
+    for (StructDecl *sd = g_structs; sd; sd = sd->next) {
+        if (sd->nfields == 0)
+            diag(sd->tok.file, sd->tok.line, sd->tok.col, "struct '%s' must declare at least one field", sd->name);
+        for (int i = 0; i < sd->nfields; i++) {
+            for (int j = 0; j < i; j++)
+                if (!strcmp(sd->fnames[j], sd->fnames[i]))
+                    diag(sd->tok.file, sd->tok.line, sd->tok.col, "duplicate field '%s' in struct '%s'", sd->fnames[i], sd->name);
+            check_type_supported(sd->ftypes[i], &sd->tok, "struct field", 0);
+        }
+        if (struct_cycle_dfs(sd))
+            diag(sd->tok.file, sd->tok.line, sd->tok.col, "struct '%s' contains itself (directly or indirectly)", sd->name);
+    }
     /* constants into global scope (depth 0) */
     g_depth = 0; g_syms = NULL;
     for (Const *c = g_consts; c; c = c->next) {
@@ -1247,11 +1465,18 @@ static const char *list_elem_cap(int kind);
 static const char *c_type(Type t) {
     switch (t.kind) {
         case T_WHOLE: return "int64_t"; case T_SMALL: return "int32_t"; case T_BYTE: return "uint8_t";
-        case T_FRACTION: return "double"; case T_TRUTH: return "bool"; case T_TEXT: return "BasaltText";
+        case T_FRACTION: return "double"; case T_TRUTH: return "bool";        case T_TEXT: return "BasaltText";
+        case T_STRUCT: {
+            static char bufs[4][96]; static int ring = 0;
+            char *b = bufs[ring++ & 3];
+            snprintf(b, 64, "BasaltStruct_%s", t.sname);
+            return b;
+        }
         case T_LIST: {
             static char bufs[4][64]; static int ring = 0;
             char *b = bufs[ring++ & 3];
             if (t.elemp->kind == T_LIST) snprintf(b, 64, "BasaltListList%s", list_elem_cap(t.elemp->elemp->kind));
+            else if (t.elemp->kind == T_STRUCT) snprintf(b, 64, "BasaltList%s", t.elemp->sname);
             else snprintf(b, 64, "BasaltList%s", list_elem_cap(t.elemp->kind));
             return b;
         }
@@ -1260,6 +1485,7 @@ static const char *c_type(Type t) {
 }
 static const char *list_elem_suffix(Type t) {
     if (t.kind == T_LIST) return xasprintf("list_%s", list_elem_suffix(*t.elemp));
+    if (t.kind == T_STRUCT) return t.sname;
     switch (t.kind) {
         case T_WHOLE: return "whole"; case T_SMALL: return "small"; case T_BYTE: return "byte";
         case T_FRACTION: return "fraction"; case T_TRUTH: return "truth"; case T_TEXT: return "text";
@@ -1435,6 +1661,33 @@ static char *gen_expr(Expr *e, int consume) {
             sb_add(&sb, ")");
             break;
         }
+        case E_STRUCT_LIT: {
+            StructDecl *sd = find_struct(e->text);
+            sb_addf(&sb, "(BasaltStruct_%s){", e->text);
+            for (int i = 0; i < e->nargs; i++) {
+                Type ft = mk_type(T_ERROR);
+                if (sd) for (int j = 0; j < sd->nfields; j++) if (!strcmp(sd->fnames[j], e->fields[i])) ft = sd->ftypes[j];
+                char *v = gen_expr(e->args[i], type_owned_kind(ft.kind));
+                if (i) sb_add(&sb, ", ");
+                sb_addf(&sb, ".bsl_%s = (%s)", e->fields[i], v);
+            }
+            sb_add(&sb, "}");
+            break;
+        }
+        case E_FIELD: {
+            char *l = gen_expr(e->left, 0);
+            Type lt = e->left->resolved;
+            Type ft = mk_type(T_ERROR);
+            if (lt.kind == T_STRUCT) {
+                StructDecl *sd = find_struct(lt.sname);
+                if (sd) for (int j = 0; j < sd->nfields; j++) if (!strcmp(sd->fnames[j], e->text)) ft = sd->ftypes[j];
+            }
+            if (ft.kind == T_TEXT) sb_addf(&sb, "basalt_text_dup_of(%s.bsl_%s)", l, e->text);
+            else if (ft.kind == T_LIST) sb_addf(&sb, "basalt_list_%s_clone(%s.bsl_%s)", list_elem_suffix(*ft.elemp), l, e->text);
+            else if (ft.kind == T_STRUCT) sb_addf(&sb, "basalt_struct_%s_clone(%s.bsl_%s)", ft.sname, l, e->text);
+            else sb_addf(&sb, "(%s.bsl_%s)", l, e->text);
+            break;
+        }
         case E_INDEX: {
             const char *sfx = list_elem_suffix(e->resolved);
             char *l = gen_expr(e->left, 0);
@@ -1455,7 +1708,7 @@ static void emit_list_runtime(int wasm) {
     };
     const char *fail = wasm ? "__builtin_trap();"
                             : "fprintf(stderr, \"runtime error: list index out of bounds\\n\"); exit(1);";
-    struct { char ct[48]; char sfx[40]; char cap[48]; int cat; char base[24]; } descs[12];
+    struct { char ct[48]; char sfx[40]; char cap[48]; int cat; char base[24]; } descs[128];
     int nd = 0;
     for (unsigned ei = 0; ei < sizeof(ELEMS)/sizeof(ELEMS[0]); ei++) {
         snprintf(descs[nd].ct, sizeof descs[nd].ct, "%s", ELEMS[ei].ct);
@@ -1471,6 +1724,14 @@ static void emit_list_runtime(int wasm) {
         snprintf(descs[nd].cap, sizeof descs[nd].cap, "List%s", list_elem_cap(ELEMS[ei].kind));
         descs[nd].cat = 2;
         snprintf(descs[nd].base, sizeof descs[nd].base, "%s", list_elem_suffix(mk_type(ELEMS[ei].kind)));
+        nd++;
+    }
+    for (StructDecl *sd = g_structs; sd && nd < 128; sd = sd->next) {
+        snprintf(descs[nd].ct, sizeof descs[nd].ct, "BasaltStruct_%s", sd->name);
+        snprintf(descs[nd].sfx, sizeof descs[nd].sfx, "%s", sd->name);
+        snprintf(descs[nd].cap, sizeof descs[nd].cap, "%s", sd->name);
+        descs[nd].cat = 3;
+        snprintf(descs[nd].base, sizeof descs[nd].base, "%s", sd->name);
         nd++;
     }
     for (int di = 0; di < nd; di++) {
@@ -1490,10 +1751,12 @@ static void emit_list_runtime(int wasm) {
         fprintf(g_out, "%s basalt_list_%s_get(BasaltList%s xs, int64_t i) { if (i < 0 || (uint64_t)i >= xs.len) { %s } ", ct, sfx, cap, fail);
         if (cat == 1) fprintf(g_out, "return basalt_text_dup_of(xs.data[i]); }\n");
         else if (cat == 2) fprintf(g_out, "return basalt_list_%s_clone(xs.data[i]); }\n", descs[di].base);
+        else if (cat == 3) fprintf(g_out, "return basalt_struct_%s_clone(xs.data[i]); }\n", descs[di].base);
         else fprintf(g_out, "return xs.data[i]; }\n");
         fprintf(g_out, "void basalt_list_%s_set(BasaltList%s *xs, int64_t i, %s v) { if (i < 0 || (uint64_t)i >= xs->len) { %s } ", sfx, cap, ct, fail);
         if (cat == 1) fprintf(g_out, "free(xs->data[i].data); ");
         else if (cat == 2) fprintf(g_out, "basalt_list_%s_free(xs->data[i]); ", descs[di].base);
+        else if (cat == 3) fprintf(g_out, "basalt_struct_%s_free(xs->data[i]); ", descs[di].base);
         fprintf(g_out, "xs->data[i] = v; }\n");
         fprintf(g_out, "int64_t basalt_list_%s_length(BasaltList%s xs) { return (int64_t)xs.len; }\n", sfx, cap);
         fprintf(g_out, "BasaltList%s basalt_list_%s_clone(BasaltList%s xs) { BasaltList%s r; r.len = xs.len; r.cap = xs.len; if (xs.len == 0) { r.data = NULL; return r; } ", cap, sfx, cap, cap);
@@ -1501,12 +1764,48 @@ static void emit_list_runtime(int wasm) {
         else fprintf(g_out, "r.data = malloc(xs.len * sizeof(%s)); if (!r.data) exit(1); ", ct);
         if (cat == 1) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) r.data[i] = basalt_text_dup_of(xs.data[i]); ");
         else if (cat == 2) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) r.data[i] = basalt_list_%s_clone(xs.data[i]); ", descs[di].base);
+        else if (cat == 3) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) r.data[i] = basalt_struct_%s_clone(xs.data[i]); ", descs[di].base);
         else fprintf(g_out, "memcpy(r.data, xs.data, xs.len * sizeof(%s)); ", ct);
         fprintf(g_out, "return r; }\n");
         fprintf(g_out, "void basalt_list_%s_free(BasaltList%s xs) { ", sfx, cap);
         if (cat == 1) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) free(xs.data[i].data); ");
         else if (cat == 2) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) basalt_list_%s_free(xs.data[i]); ", descs[di].base);
+        else if (cat == 3) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) basalt_struct_%s_free(xs.data[i]); ", descs[di].base);
         fprintf(g_out, "free(xs.data); }\n");
+    }
+    fputc('\n', g_out);
+}
+/* Struct typedefs come before list helpers (lists of structs use
+ * BasaltStruct_X); clone/free functions come after list helpers. */
+static void emit_struct_typedefs(void) {
+    for (StructDecl *sd = g_structs; sd; sd = sd->next) {
+        fprintf(g_out, "typedef struct { ");
+        for (int i = 0; i < sd->nfields; i++)
+            fprintf(g_out, "%s bsl_%s; ", c_type(sd->ftypes[i]), sd->fnames[i]);
+        fprintf(g_out, "} BasaltStruct_%s;\n", sd->name);
+        fprintf(g_out, "BasaltStruct_%s basalt_struct_%s_clone(BasaltStruct_%s v);\n", sd->name, sd->name, sd->name);
+        fprintf(g_out, "void basalt_struct_%s_free(BasaltStruct_%s v);\n", sd->name, sd->name);
+    }
+}
+static void emit_struct_funcs(void) {
+    for (StructDecl *sd = g_structs; sd; sd = sd->next) {
+        fprintf(g_out, "BasaltStruct_%s basalt_struct_%s_clone(BasaltStruct_%s v) { BasaltStruct_%s r; ", sd->name, sd->name, sd->name, sd->name);
+        for (int i = 0; i < sd->nfields; i++) {
+            Type ft = sd->ftypes[i];
+            if (ft.kind == T_TEXT) fprintf(g_out, "r.bsl_%s = basalt_text_dup_of(v.bsl_%s); ", sd->fnames[i], sd->fnames[i]);
+            else if (ft.kind == T_LIST) fprintf(g_out, "r.bsl_%s = basalt_list_%s_clone(v.bsl_%s); ", sd->fnames[i], list_elem_suffix(*ft.elemp), sd->fnames[i]);
+            else if (ft.kind == T_STRUCT) fprintf(g_out, "r.bsl_%s = basalt_struct_%s_clone(v.bsl_%s); ", sd->fnames[i], ft.sname, sd->fnames[i]);
+            else fprintf(g_out, "r.bsl_%s = v.bsl_%s; ", sd->fnames[i], sd->fnames[i]);
+        }
+        fprintf(g_out, "return r; }\n");
+        fprintf(g_out, "void basalt_struct_%s_free(BasaltStruct_%s v) { ", sd->name, sd->name);
+        for (int i = 0; i < sd->nfields; i++) {
+            Type ft = sd->ftypes[i];
+            if (ft.kind == T_TEXT) fprintf(g_out, "free(v.bsl_%s.data); ", sd->fnames[i]);
+            else if (ft.kind == T_LIST) fprintf(g_out, "basalt_list_%s_free(v.bsl_%s); ", list_elem_suffix(*ft.elemp), sd->fnames[i]);
+            else if (ft.kind == T_STRUCT) fprintf(g_out, "basalt_struct_%s_free(v.bsl_%s); ", ft.sname, sd->fnames[i]);
+        }
+        fprintf(g_out, "}\n");
     }
     fputc('\n', g_out);
 }
@@ -1531,7 +1830,9 @@ static void emit_runtime(void) {
     fputs("static BasaltText basalt_text_slice(BasaltText s, int64_t start, int64_t len) { if (start < 0 || len < 0 || start > (int64_t)s.len || len > (int64_t)s.len - start) { fprintf(stderr, \"runtime error: text_slice out of bounds\\n\"); exit(1); } char *d = malloc((size_t)len + 1); if (!d) exit(1); if (len) memcpy(d, s.data + start, (size_t)len); d[len] = 0; BasaltText t; t.data = d; t.len = (size_t)len; return t; }\n", g_out);
     fputs("static BasaltText basalt_read_file(BasaltText path) { FILE *f = fopen(path.data, \"rb\"); if (!f) { fprintf(stderr, \"runtime error: cannot open file '%s'\\n\", path.data); exit(1); } fseek(f, 0, SEEK_END); long n = ftell(f); if (n < 0) n = 0; fseek(f, 0, SEEK_SET); char *d = malloc((size_t)n + 1); if (!d) exit(1); size_t got = fread(d, 1, (size_t)n, f); fclose(f); d[got] = 0; BasaltText t; t.data = d; t.len = got; return t; }\n", g_out);
     fputs("static void basalt_write_file(BasaltText path, BasaltText content) { FILE *f = fopen(path.data, \"wb\"); if (!f) { fprintf(stderr, \"runtime error: cannot open file '%s' for writing\\n\", path.data); exit(1); } if (content.len) fwrite(content.data, 1, content.len, f); fclose(f); }\n", g_out);
+    emit_struct_typedefs();
     emit_list_runtime(0);
+    emit_struct_funcs();
     fputc('\n', g_out);
 }
 /* Phase-A wasm32 runtime: no libc. Host (JS/browser) provides printing via
@@ -1573,7 +1874,9 @@ static void emit_runtime_wasm(void) {
     fputs("static BasaltText basalt_text_slice(BasaltText s, int64_t start, int64_t len) { if (start < 0 || len < 0 || start > (int64_t)s.len || len > (int64_t)s.len - start) __builtin_trap(); char *d = basalt_wasm_alloc((size_t)len + 1); if (len) memcpy(d, s.data + start, (size_t)len); d[len] = 0; BasaltText t; t.data = d; t.len = (size_t)len; return t; }\n", g_out);
     fputs("static BasaltText basalt_read_file(BasaltText p) { (void)p; __builtin_trap(); }\n", g_out);
     fputs("static void basalt_write_file(BasaltText p, BasaltText c) { (void)p; (void)c; __builtin_trap(); }\n", g_out);
+    emit_struct_typedefs();
     emit_list_runtime(1);
+    emit_struct_funcs();
 }
 
 static void gen_stmt(Stmt *s);
@@ -1603,6 +1906,8 @@ static void cg_emit_free_sym(CGSym *s) {
     cg_indent(g_ind);
     if (s->type.kind == T_TEXT) {
         fprintf(g_out, "if (%s.data) { free(%s.data); %s.data = NULL; }\n", m, m, m);
+    } else if (s->type.kind == T_STRUCT) {
+        fprintf(g_out, "basalt_struct_%s_free(%s); %s = (%s){0};\n", s->type.sname, m, m, c_type(s->type));
     } else {
         fprintf(g_out, "basalt_list_%s_free(%s); %s.data = NULL; %s.len = 0; %s.cap = 0;\n",
                 list_elem_suffix(*s->type.elemp), m, m, m, m);
@@ -1619,6 +1924,8 @@ static void gen_stmt(Stmt *s) {
                 cg_indent(g_ind); fprintf(g_out, "%s %s = _bsl_t%d;\n", c_type(s->type), m, t);
             } else if (s->type.kind == T_TEXT) {
                 cg_indent(g_ind); fprintf(g_out, "BasaltText %s = {NULL, 0};\n", m);
+            } else if (s->type.kind == T_STRUCT) {
+                cg_indent(g_ind); fprintf(g_out, "%s %s = {0};\n", c_type(s->type), m);
             } else if (s->type.kind == T_LIST) {
                 cg_indent(g_ind); fprintf(g_out, "%s %s = {NULL, 0, 0};\n", c_type(s->type), m);
             } else {
@@ -1660,6 +1967,32 @@ static void gen_stmt(Stmt *s) {
                 fprintf(g_out, "{ BasaltText _bsl_t%d = (%s); basalt_list_text_set(&(%s), (%s), _bsl_t%d); }\n", t, val, m, idx, t);
             } else {
                 fprintf(g_out, "basalt_list_%s_set(&(%s), (%s), (%s));\n", list_elem_suffix(elem), m, idx, val);
+            }
+            break;
+        }
+        case S_FIELD_ASSIGN: {
+            CGSym *target = cg_lookup(s->name);
+            StrBuf lv; sb_init(&lv); sb_addf(&lv, "bsl_%s", s->name);
+            Type cur = target ? target->type : mk_type(T_ERROR);
+            for (int i = 0; i < s->npath; i++) {
+                sb_addf(&lv, ".bsl_%s", s->path[i]);
+                StructDecl *sd = (cur.kind == T_STRUCT) ? find_struct(cur.sname) : NULL;
+                if (sd) for (int j = 0; j < sd->nfields; j++) if (!strcmp(sd->fnames[j], s->path[i])) cur = sd->ftypes[j];
+            }
+            char *val = gen_expr(s->expr, type_owned_kind(cur.kind));
+            cg_indent(g_ind);
+            if (type_owned_kind(cur.kind)) {
+                int t = ++g_cg_temp;
+                fprintf(g_out, "{ %s _bsl_t%d = (%s);\n", c_type(cur), t, val);
+                g_ind++;
+                cg_indent(g_ind);
+                if (cur.kind == T_TEXT) fprintf(g_out, "if (%s.data) free(%s.data);\n", lv.buf, lv.buf);
+                else if (cur.kind == T_LIST) fprintf(g_out, "basalt_list_%s_free(%s);\n", list_elem_suffix(*cur.elemp), lv.buf);
+                else fprintf(g_out, "basalt_struct_%s_free(%s);\n", cur.sname, lv.buf);
+                cg_indent(g_ind); fprintf(g_out, "%s = _bsl_t%d; }\n", lv.buf, t);
+                g_ind--;
+            } else {
+                fprintf(g_out, "%s = (%s);\n", lv.buf, val);
             }
             break;
         }
@@ -1779,6 +2112,9 @@ static void gen_stmt(Stmt *s) {
             } else if (s->expr->resolved.kind == T_LIST && expr_produces_fresh(s->expr)) {
                 int t = ++g_cg_temp;
                 cg_indent(g_ind); fprintf(g_out, "{ %s _bsl_t%d = (%s); basalt_list_%s_free(_bsl_t%d); }\n", c_type(s->expr->resolved), t, v, list_elem_suffix(*s->expr->resolved.elemp), t);
+            } else if (s->expr->resolved.kind == T_STRUCT && expr_produces_fresh(s->expr)) {
+                int t = ++g_cg_temp;
+                cg_indent(g_ind); fprintf(g_out, "{ %s _bsl_t%d = (%s); basalt_struct_%s_free(_bsl_t%d); }\n", c_type(s->expr->resolved), t, v, s->expr->resolved.sname, t);
             } else { cg_indent(g_ind); fprintf(g_out, "(%s);\n", v); }
             break;
         }
@@ -1797,6 +2133,7 @@ static void gen_function(Func *f) {
     for (int i = 0; i < f->nparams; i++) cg_declare(f->params[i].name, f->params[i].type);
     gen_block_contents(f->body);
     if (!f->is_main && f->ret.kind == T_LIST) fprintf(g_out, "return (%s){NULL, 0, 0};\n", c_type(f->ret));
+    else if (!f->is_main && f->ret.kind == T_STRUCT) fprintf(g_out, "return (%s){0};\n", c_type(f->ret));
     else if (!f->is_main && f->ret.kind == T_TEXT) fprintf(g_out, "return (BasaltText){NULL, 0};\n");
     else if (!f->is_main && f->ret.kind != T_NOTHING) fprintf(g_out, "return (%s)0;\n", c_type(f->ret));
     if (f->is_main || f->ret.kind == T_NOTHING) {
@@ -1892,6 +2229,20 @@ static void dump_expr(Expr *e) {
             for (int i = 0; i < e->nargs; i++) { if (i) printf(", "); dump_expr(e->args[i]); }
             printf("]");
             break;
+        case E_STRUCT_LIT: {
+            printf("%s { ", e->text);
+            for (int i = 0; i < e->nargs; i++) {
+                if (i) printf(", ");
+                printf("%s: ", e->fields[i]);
+                dump_expr(e->args[i]);
+            }
+            printf(" }");
+            break;
+        }
+        case E_FIELD:
+            dump_expr(e->left);
+            printf(".%s", e->text);
+            break;
         case E_INDEX:
             dump_expr(e->left);
             printf("[");
@@ -1943,6 +2294,11 @@ static void dump_stmt(Stmt *s, int ind) {
             break;
         case S_BREAK: printf("BREAK @%d:%d\n", s->tok.line, s->tok.col); break;
         case S_CONTINUE: printf("CONTINUE @%d:%d\n", s->tok.line, s->tok.col); break;
+        case S_FIELD_ASSIGN:
+            printf("FIELD_ASSIGN %s", s->name);
+            for (int i = 0; i < s->npath; i++) printf(".%s", s->path[i]);
+            printf(" = "); dump_expr(s->expr); printf(" @%d:%d\n", s->tok.line, s->tok.col);
+            break;
         case S_EXPR:
             printf("EXPR "); dump_expr(s->expr); printf(" @%d:%d\n", s->tok.line, s->tok.col);
             break;
@@ -1951,6 +2307,15 @@ static void dump_stmt(Stmt *s, int ind) {
 static void dump_program_ast(void) {
     char tb[64];
     printf("PROGRAM\n");
+    for (StructDecl *sd = g_structs; sd; sd = sd->next) {
+        printf("STRUCT %s ", sd->name);
+        for (int i = 0; i < sd->nfields; i++) {
+            if (i) printf(",");
+            dump_type_str(sd->ftypes[i], tb, sizeof tb);
+            printf("%s:%s", sd->fnames[i], tb);
+        }
+        printf(" @%d:%d\n", sd->tok.line, sd->tok.col);
+    }
     for (Const *c = g_consts; c; c = c->next) {
         printf("CONST %s ", c->name);
         dump_type_str(c->type, tb, sizeof tb); printf("%s ", tb);

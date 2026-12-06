@@ -104,6 +104,9 @@ make function cap_word(e: text) -> text {
     if e == "truth" {
         return "Truth"
     }
+    if e != "text" {
+        return e
+    }
     return "Text"
 }
 
@@ -115,6 +118,9 @@ make function c_type_of(ty: text) -> text {
             return "BasaltListList" + cap_word(text_slice(e2, 0, text_length(e2)))
         }
         return "BasaltList" + cap_word(text_slice(e, 0, text_length(e)))
+    }
+    if ty != "whole" and ty != "small" and ty != "byte" and ty != "fraction" and ty != "truth" and ty != "text" and ty != "nothing" {
+        return "BasaltStruct_" + ty
     }
     if ty == "whole" {
         return "int64_t"
@@ -178,6 +184,8 @@ make function gen_free_sym(st: list of text, idx: whole, cind: whole) -> list of
     let indt: text = indent_str(cind)
     if ty == "text" {
         st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "if (bsl_" + text_slice(nm, 0, text_length(nm)) + ".data) { free(bsl_" + text_slice(nm, 0, text_length(nm)) + ".data); bsl_" + text_slice(nm, 0, text_length(nm)) + ".data = NULL; }")
+    } else if ty != "whole" and ty != "small" and ty != "byte" and ty != "fraction" and ty != "truth" and not is_list_type(text_slice(ty, 0, text_length(ty))) {
+        st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "basalt_struct_" + text_slice(ty, 0, text_length(ty)) + "_free(bsl_" + text_slice(nm, 0, text_length(nm)) + "); bsl_" + text_slice(nm, 0, text_length(nm)) + " = (BasaltStruct_" + text_slice(ty, 0, text_length(ty)) + "){0};")
     } else {
         let sfx: text = sfx_of_elem(elem_type(text_slice(ty, 0, text_length(ty))))
         st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "basalt_list_" + sfx + "_free(bsl_" + text_slice(nm, 0, text_length(nm)) + "); bsl_" + text_slice(nm, 0, text_length(nm)) + ".data = NULL; bsl_" + text_slice(nm, 0, text_length(nm)) + ".len = 0; bsl_" + text_slice(nm, 0, text_length(nm)) + ".cap = 0;")
@@ -320,6 +328,160 @@ make function emit_list_helpers(st: list of text) -> list of text {
         st = emit_line(st, frel2)
         ei = ei + 1
     }
+    let cur3: whole = 1
+    while cur3 < parse_int(st[13]) {
+        st = line_at(st, cur3)
+        let line3: text = st[1]
+        if leading_spaces(text_slice(line3, 0, text_length(line3))) == 0 {
+            let core3: text = core_line(text_slice(line3, 0, text_length(line3)))
+            if first_word(text_slice(core3, 0, text_length(core3))) == "STRUCT" {
+                let parts3: text = struct_line_parts(text_slice(core3, 0, text_length(core3)))
+                let nm3: text = field_n(text_slice(parts3, 0, text_length(parts3)), 0)
+                let ct3: text = "BasaltStruct_" + text_slice(nm3, 0, text_length(nm3))
+                let fail3: text = "__builtin_trap();"
+                if wasm == 0 {
+                    fail3 = "fprintf(stderr, \"runtime error: list index out of bounds\\n\"); exit(1);"
+                }
+                st = emit_line(st, "typedef struct { " + text_slice(ct3, 0, text_length(ct3)) + " *data; size_t len; size_t cap; } BasaltList" + text_slice(nm3, 0, text_length(nm3)) + ";")
+                let lit3: text = "BasaltList" + text_slice(nm3, 0, text_length(nm3)) + " basalt_list_" + text_slice(nm3, 0, text_length(nm3)) + "_lit(size_t n, const " + text_slice(ct3, 0, text_length(ct3)) + " *items) { BasaltList" + text_slice(nm3, 0, text_length(nm3)) + " xs; xs.len = n; xs.cap = n; if (n == 0) { xs.data = NULL; return xs; } "
+                if wasm == 1 {
+                    lit3 = lit3 + "xs.data = basalt_wasm_alloc(n * sizeof(" + text_slice(ct3, 0, text_length(ct3)) + ")); "
+                } else {
+                    lit3 = lit3 + "xs.data = malloc(n * sizeof(" + text_slice(ct3, 0, text_length(ct3)) + ")); if (!xs.data) exit(1); "
+                }
+                lit3 = lit3 + "memcpy(xs.data, items, n * sizeof(" + text_slice(ct3, 0, text_length(ct3)) + ")); return xs; }"
+                st = emit_line(st, lit3)
+                let push3: text = "void basalt_list_" + text_slice(nm3, 0, text_length(nm3)) + "_push(BasaltList" + text_slice(nm3, 0, text_length(nm3)) + " *xs, " + text_slice(ct3, 0, text_length(ct3)) + " v) { if (xs->len == xs->cap) { size_t ncap = xs->cap ? xs->cap * 2 : 4; "
+                if wasm == 1 {
+                    push3 = push3 + text_slice(ct3, 0, text_length(ct3)) + " *nd = basalt_wasm_alloc(ncap * sizeof(" + text_slice(ct3, 0, text_length(ct3)) + ")); if (xs->len) memcpy(nd, xs->data, xs->len * sizeof(" + text_slice(ct3, 0, text_length(ct3)) + ")); xs->data = nd; "
+                } else {
+                    push3 = push3 + text_slice(ct3, 0, text_length(ct3)) + " *nd = realloc(xs->data, ncap * sizeof(" + text_slice(ct3, 0, text_length(ct3)) + ")); if (!nd) exit(1); xs->data = nd; "
+                }
+                push3 = push3 + "xs->cap = ncap; } xs->data[xs->len++] = v; }"
+                st = emit_line(st, push3)
+                let get3: text = text_slice(ct3, 0, text_length(ct3)) + " basalt_list_" + text_slice(nm3, 0, text_length(nm3)) + "_get(BasaltList" + text_slice(nm3, 0, text_length(nm3)) + " xs, int64_t i) { if (i < 0 || (uint64_t)i >= xs.len) { " + text_slice(fail3, 0, text_length(fail3)) + " } "
+                get3 = get3 + "return basalt_struct_" + text_slice(nm3, 0, text_length(nm3)) + "_clone(xs.data[i]); }"
+                st = emit_line(st, get3)
+                let set3: text = "void basalt_list_" + text_slice(nm3, 0, text_length(nm3)) + "_set(BasaltList" + text_slice(nm3, 0, text_length(nm3)) + " *xs, int64_t i, " + text_slice(ct3, 0, text_length(ct3)) + " v) { if (i < 0 || (uint64_t)i >= xs->len) { " + text_slice(fail3, 0, text_length(fail3)) + " } "
+                set3 = set3 + "basalt_struct_" + text_slice(nm3, 0, text_length(nm3)) + "_free(xs->data[i]); "
+                set3 = set3 + "xs->data[i] = v; }"
+                st = emit_line(st, set3)
+                st = emit_line(st, "int64_t basalt_list_" + text_slice(nm3, 0, text_length(nm3)) + "_length(BasaltList" + text_slice(nm3, 0, text_length(nm3)) + " xs) { return (int64_t)xs.len; }")
+                let clone3: text = "BasaltList" + text_slice(nm3, 0, text_length(nm3)) + " basalt_list_" + text_slice(nm3, 0, text_length(nm3)) + "_clone(BasaltList" + text_slice(nm3, 0, text_length(nm3)) + " xs) { BasaltList" + text_slice(nm3, 0, text_length(nm3)) + " r; r.len = xs.len; r.cap = xs.len; if (xs.len == 0) { r.data = NULL; return r; } "
+                if wasm == 1 {
+                    clone3 = clone3 + "r.data = basalt_wasm_alloc(xs.len * sizeof(" + text_slice(ct3, 0, text_length(ct3)) + ")); "
+                } else {
+                    clone3 = clone3 + "r.data = malloc(xs.len * sizeof(" + text_slice(ct3, 0, text_length(ct3)) + ")); if (!xs.data) exit(1); "
+                }
+                clone3 = clone3 + "for (size_t i = 0; i < xs.len; i++) r.data[i] = basalt_struct_" + text_slice(nm3, 0, text_length(nm3)) + "_clone(xs.data[i]); "
+                clone3 = clone3 + "return r; }"
+                st = emit_line(st, clone3)
+                let frel3: text = "void basalt_list_" + text_slice(nm3, 0, text_length(nm3)) + "_free(BasaltList" + text_slice(nm3, 0, text_length(nm3)) + " xs) { "
+                frel3 = frel3 + "for (size_t i = 0; i < xs.len; i++) basalt_struct_" + text_slice(nm3, 0, text_length(nm3)) + "_free(xs.data[i]); "
+                frel3 = frel3 + "free(xs.data); }"
+                st = emit_line(st, frel3)
+            }
+        }
+        cur3 = cur3 + 1
+    }
+    st = emit_line(st, "")
+    return st
+}
+
+make function struct_line_parts(core: text) -> text {
+    let rest: text = text_slice(core, 7, text_length(core) - 7)
+    let winfo: text = scan_word(text_slice(rest, 0, text_length(rest)), 0)
+    let sname: text = field(text_slice(winfo, 0, text_length(winfo)), 0)
+    let wend: whole = parse_signed(field(text_slice(winfo, 0, text_length(winfo)), 1))
+    let fraw: text = ""
+    if wend + 1 < text_length(rest) {
+        fraw = text_slice(rest, wend + 1, text_length(rest) - (wend + 1))
+    }
+    return sname + "|" + fraw
+}
+
+make function emit_struct_typedefs(st: list of text) -> list of text {
+    let cur: whole = 1
+    while cur < parse_int(st[13]) {
+        st = line_at(st, cur)
+        let line: text = st[1]
+        if leading_spaces(text_slice(line, 0, text_length(line))) == 0 {
+            let core: text = core_line(text_slice(line, 0, text_length(line)))
+            if first_word(text_slice(core, 0, text_length(core))) == "STRUCT" {
+                let parts: text = struct_line_parts(text_slice(core, 0, text_length(core)))
+                let sname: text = field_n(text_slice(parts, 0, text_length(parts)), 0)
+                let fraw: text = field_n(text_slice(parts, 0, text_length(parts)), 1)
+                let decl: text = "typedef struct { "
+                let pp: whole = 0
+                while pp < text_length(fraw) {
+                    let se: whole = find_byte_from(text_slice(fraw, 0, text_length(fraw)), pp, 44)
+                    if se < 0 {
+                        se = text_length(fraw)
+                    }
+                    let seg: text = text_slice(fraw, pp, se - pp)
+                    let co: whole = find_byte_from(text_slice(seg, 0, text_length(seg)), 0, 58)
+                    let fn2: text = text_slice(seg, 0, co)
+                    let ft2: text = text_slice(seg, co + 1, text_length(seg) - (co + 1))
+                    decl = decl + c_type_of(text_slice(ft2, 0, text_length(ft2))) + " bsl_" + fn2 + "; "
+                    pp = se + 1
+                }
+                decl = decl + "} BasaltStruct_" + text_slice(sname, 0, text_length(sname)) + ";"
+                st = emit_line(st, decl)
+                st = emit_line(st, "BasaltStruct_" + text_slice(sname, 0, text_length(sname)) + " basalt_struct_" + text_slice(sname, 0, text_length(sname)) + "_clone(BasaltStruct_" + text_slice(sname, 0, text_length(sname)) + " v);")
+                st = emit_line(st, "void basalt_struct_" + text_slice(sname, 0, text_length(sname)) + "_free(BasaltStruct_" + text_slice(sname, 0, text_length(sname)) + " v);")
+            }
+        }
+        cur = cur + 1
+    }
+    return st
+}
+
+make function emit_struct_funcs(st: list of text) -> list of text {
+    let cur: whole = 1
+    while cur < parse_int(st[13]) {
+        st = line_at(st, cur)
+        let line: text = st[1]
+        if leading_spaces(text_slice(line, 0, text_length(line))) == 0 {
+            let core: text = core_line(text_slice(line, 0, text_length(line)))
+            if first_word(text_slice(core, 0, text_length(core))) == "STRUCT" {
+                let parts: text = struct_line_parts(text_slice(core, 0, text_length(core)))
+                let sname: text = field_n(text_slice(parts, 0, text_length(parts)), 0)
+                let fraw: text = field_n(text_slice(parts, 0, text_length(parts)), 1)
+                let clone: text = "BasaltStruct_" + text_slice(sname, 0, text_length(sname)) + " basalt_struct_" + text_slice(sname, 0, text_length(sname)) + "_clone(BasaltStruct_" + text_slice(sname, 0, text_length(sname)) + " v) { BasaltStruct_" + text_slice(sname, 0, text_length(sname)) + " r; "
+                let frel: text = "void basalt_struct_" + text_slice(sname, 0, text_length(sname)) + "_free(BasaltStruct_" + text_slice(sname, 0, text_length(sname)) + " v) { "
+                let pp: whole = 0
+                while pp < text_length(fraw) {
+                    let se: whole = find_byte_from(text_slice(fraw, 0, text_length(fraw)), pp, 44)
+                    if se < 0 {
+                        se = text_length(fraw)
+                    }
+                    let seg: text = text_slice(fraw, pp, se - pp)
+                    let co: whole = find_byte_from(text_slice(seg, 0, text_length(seg)), 0, 58)
+                    let fn2: text = text_slice(seg, 0, co)
+                    let ft2: text = text_slice(seg, co + 1, text_length(seg) - (co + 1))
+                    if ft2 == "text" {
+                        clone = clone + "r.bsl_" + text_slice(fn2, 0, text_length(fn2)) + " = basalt_text_dup_of(v.bsl_" + text_slice(fn2, 0, text_length(fn2)) + "); "
+                        frel = frel + "free(v.bsl_" + text_slice(fn2, 0, text_length(fn2)) + ".data); "
+                    } else if is_list_type(text_slice(ft2, 0, text_length(ft2))) {
+                        let sfxf: text = sfx_of_elem(elem_type(text_slice(ft2, 0, text_length(ft2))))
+                        clone = clone + "r.bsl_" + text_slice(fn2, 0, text_length(fn2)) + " = basalt_list_" + text_slice(sfxf, 0, text_length(sfxf)) + "_clone(v.bsl_" + text_slice(fn2, 0, text_length(fn2)) + "); "
+                        frel = frel + "basalt_list_" + text_slice(sfxf, 0, text_length(sfxf)) + "_free(v.bsl_" + fn2 + "); "
+                    } else if ft2 == "whole" or ft2 == "small" or ft2 == "byte" or ft2 == "fraction" or ft2 == "truth" {
+                        clone = clone + "r.bsl_" + text_slice(fn2, 0, text_length(fn2)) + " = v.bsl_" + text_slice(fn2, 0, text_length(fn2)) + "; "
+                    } else {
+                        clone = clone + "r.bsl_" + text_slice(fn2, 0, text_length(fn2)) + " = basalt_struct_" + text_slice(ft2, 0, text_length(ft2)) + "_clone(v.bsl_" + text_slice(fn2, 0, text_length(fn2)) + "); "
+                        frel = frel + "basalt_struct_" + text_slice(ft2, 0, text_length(ft2)) + "_free(v.bsl_" + fn2 + "); "
+                    }
+                    pp = se + 1
+                }
+                clone = clone + "return r; }"
+                frel = frel + "}"
+                st = emit_line(st, clone)
+                st = emit_line(st, frel)
+            }
+        }
+        cur = cur + 1
+    }
     st = emit_line(st, "")
     return st
 }
@@ -336,7 +498,9 @@ make function emit_runtime(st: list of text) -> list of text {
         st = emit_line(st, lines[i])
         i = i + 1
     }
+    st = emit_struct_typedefs(st)
     st = emit_list_helpers(st)
+    st = emit_struct_funcs(st)
     return st
 }
 
@@ -800,6 +964,60 @@ make function gen_expr_dump(st: list of text, consume: whole) -> list of text {
             rtype = enc_type(text_slice(enc5, 0, text_length(enc5)))
             ctext = enc_text(text_slice(enc5, 0, text_length(enc5)))
             rroot = text_slice(freshmark, 0, text_length(freshmark))
+        } else if cp6 < n and (byte_at(textv, cp6) == 123 or (byte_at(textv, cp6) == 32 and cp6 + 1 < n and byte_at(textv, cp6 + 1) == 123)) {
+            let rname: text = text_slice(name, 0, text_length(name))
+            let bpos: whole = cp6
+            while bpos < n and byte_at(textv, bpos) == 32 {
+                bpos = bpos + 1
+            }
+            st[7] = whole_to_text(bpos + 1)
+            ctext = "(BasaltStruct_" + name + "){"
+            let first9: truth = true
+            let cpf9: whole = parse_int(st[7])
+            while true {
+                while cpf9 < text_length(st[9]) and byte_at(st[9], cpf9) == 32 {
+                    cpf9 = cpf9 + 1
+                }
+                if byte_at(st[9], cpf9) == 125 {
+                    break
+                }
+                let winfo9: text = scan_word(text_slice(st[9], 0, text_length(st[9])), cpf9)
+                let fname9: text = field(text_slice(winfo9, 0, text_length(winfo9)), 0)
+                let wend9: whole = parse_signed(field(text_slice(winfo9, 0, text_length(winfo9)), 1))
+                st[7] = whole_to_text(wend9)
+                let cpc9: whole = parse_int(st[7])
+                st[7] = whole_to_text(cpc9 + 2)
+                st = struct_field_type(st, text_slice(rname, 0, text_length(rname)), text_slice(fname9, 0, text_length(fname9)))
+                let fty9: text = st[1]
+                st[8] = text_slice(fty9, 0, text_length(fty9))
+                let fcons9: whole = 0
+                if is_owned_type(text_slice(fty9, 0, text_length(fty9))) {
+                    fcons9 = 1
+                }
+                st = gen_expr_dump(st, fcons9)
+                let enc9: text = st[1]
+                let ect9: text = enc_text(text_slice(enc9, 0, text_length(enc9)))
+                if not first9 {
+                    ctext = ctext + ", "
+                }
+                first9 = false
+                ctext = ctext + ".bsl_" + fname9 + " = (" + ect9 + ")"
+                let cpq9: whole = parse_int(st[7])
+                if byte_at(st[9], cpq9) == 44 {
+                    st[7] = whole_to_text(cpq9 + 2)
+                } else {
+                    break
+                }
+                cpf9 = parse_int(st[7])
+            }
+            let cpe9: whole = parse_int(st[7])
+            while cpe9 < text_length(st[9]) and byte_at(st[9], cpe9) == 32 {
+                cpe9 = cpe9 + 1
+            }
+            st[7] = whole_to_text(cpe9 + 1)
+            ctext = ctext + "}"
+            rtype = rname
+            rroot = text_slice(freshmark, 0, text_length(freshmark))
         } else {
             st = cg_find_local(st, text_slice(name, 0, text_length(name)))
             let vidx: whole = parse_signed(st[1])
@@ -837,6 +1055,30 @@ make function gen_expr_dump(st: list of text, consume: whole) -> list of text {
             let nrtype: text = text_slice(el3, 0, text_length(el3))
             ctext = "basalt_list_" + sfx_of_elem(text_slice(el3, 0, text_length(el3))) + "_get(" + ctext + ", " + ict3 + ")"
             rtype = nrtype
+            rlit = ""
+            rroot = ""
+        } else if pp < text_length(st[9]) and byte_at(st[9], pp) == 46 {
+            st[7] = whole_to_text(pp + 1)
+            let winfo4: text = scan_word(text_slice(st[9], 0, text_length(st[9])), pp + 1)
+            let fname4: text = field(text_slice(winfo4, 0, text_length(winfo4)), 0)
+            let wend4: whole = parse_signed(field(text_slice(winfo4, 0, text_length(winfo4)), 1))
+            st[7] = whole_to_text(wend4)
+            st = struct_field_type(st, text_slice(rtype, 0, text_length(rtype)), text_slice(fname4, 0, text_length(fname4)))
+            let fty4: text = st[1]
+            if fty4 == "text" {
+                ctext = "basalt_text_dup_of(" + ctext + ".bsl_" + fname4 + ")"
+                rtype = fty4
+            } else if is_list_type(text_slice(fty4, 0, text_length(fty4))) {
+                let esfx4: text = sfx_of_elem(elem_type(text_slice(fty4, 0, text_length(fty4))))
+                ctext = "basalt_list_" + text_slice(esfx4, 0, text_length(esfx4)) + "_clone(" + ctext + ".bsl_" + fname4 + ")"
+                rtype = fty4
+            } else if fty4 == "whole" or fty4 == "small" or fty4 == "byte" or fty4 == "fraction" or fty4 == "truth" {
+                ctext = "(" + ctext + ".bsl_" + fname4 + ")"
+                rtype = fty4
+            } else {
+                ctext = "basalt_struct_" + text_slice(fty4, 0, text_length(fty4)) + "_clone(" + ctext + ".bsl_" + fname4 + ")"
+                rtype = fty4
+            }
             rlit = ""
             rroot = ""
         } else {
@@ -887,6 +1129,8 @@ make function gen_stmt(st: list of text, ind: whole, cind: whole) -> list of tex
         } else {
             if ty == "text" {
                 st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "BasaltText bsl_" + text_slice(name, 0, text_length(name)) + " = {NULL, 0};")
+            } else if ty != "whole" and ty != "small" and ty != "byte" and ty != "fraction" and ty != "truth" and not is_list_type(text_slice(ty, 0, text_length(ty))) {
+                st = emit_line(st, text_slice(indt, 0, text_length(indt)) + ct + " bsl_" + text_slice(name, 0, text_length(name)) + " = {0};")
             } else if is_list_type(text_slice(ty, 0, text_length(ty))) {
                 st = emit_line(st, text_slice(indt, 0, text_length(indt)) + ct + " bsl_" + text_slice(name, 0, text_length(name)) + " = {NULL, 0, 0};")
             } else {
@@ -973,6 +1217,55 @@ make function gen_stmt(st: list of text, ind: whole, cind: whole) -> list of tex
             st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "{ BasaltText _bsl_t" + whole_to_text(tid3) + " = (" + vct + "); basalt_list_text_set(&(bsl_" + iname + "), (" + ict + "), _bsl_t" + whole_to_text(tid3) + "); }")
         } else {
             st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "basalt_list_" + sfx_of_elem(text_slice(ielem, 0, text_length(ielem))) + "_set(&(bsl_" + iname + "), (" + ict + "), (" + vct + "));")
+        }
+    } else if tag == "FIELD_ASSIGN" {
+        st[0] = whole_to_text(cur + 1)
+        let restfa2: text = text_slice(core, 13, text_length(core) - 13)
+        let sepfa2: whole = find_byte_from(text_slice(restfa2, 0, text_length(restfa2)), 0, 61)
+        let pathfa2: text = text_slice(restfa2, 0, sepfa2 - 1)
+        let valfa2: text = text_slice(restfa2, sepfa2 + 2, text_length(restfa2) - (sepfa2 + 2))
+        let dotfa2: whole = find_byte_from(text_slice(pathfa2, 0, text_length(pathfa2)), 0, 46)
+        let rootfa2: text = text_slice(pathfa2, 0, dotfa2)
+        st = cg_find_local(st, text_slice(rootfa2, 0, text_length(rootfa2)))
+        let faidx2: whole = parse_signed(st[1])
+        st = sym_field(st, faidx2, 1)
+        let curfa2: text = st[1]
+        let lvalue: text = "bsl_" + text_slice(rootfa2, 0, text_length(rootfa2))
+        let ppos: whole = dotfa2 + 1
+        while ppos < text_length(pathfa2) {
+            let pend: whole = find_byte_from(text_slice(pathfa2, 0, text_length(pathfa2)), ppos, 46)
+            if pend < 0 {
+                pend = text_length(pathfa2)
+            }
+            let fseg: text = text_slice(pathfa2, ppos, pend - ppos)
+            lvalue = lvalue + ".bsl_" + text_slice(fseg, 0, text_length(fseg))
+            st = struct_field_type(st, text_slice(curfa2, 0, text_length(curfa2)), text_slice(fseg, 0, text_length(fseg)))
+            curfa2 = st[1]
+            ppos = pend + 1
+        }
+        let facons2: whole = 0
+        if is_owned_type(text_slice(curfa2, 0, text_length(curfa2))) {
+            facons2 = 1
+        }
+        st = gen_expr_text(st, valfa2, text_slice(curfa2, 0, text_length(curfa2)), facons2)
+        let encfa2: text = st[1]
+        let vctfa: text = enc_text(text_slice(encfa2, 0, text_length(encfa2)))
+        if is_owned_type(text_slice(curfa2, 0, text_length(curfa2))) {
+            st = next_temp(st)
+            let tidfa: whole = parse_signed(st[1])
+            let ctf2: text = c_type_of(text_slice(curfa2, 0, text_length(curfa2)))
+            st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "{ " + ctf2 + " _bsl_t" + whole_to_text(tidfa) + " = (" + vctfa + ");")
+            if curfa2 == "text" {
+                st = emit_line(st, indent_str(cind + 1) + "if (" + text_slice(lvalue, 0, text_length(lvalue)) + ".data) free(" + text_slice(lvalue, 0, text_length(lvalue)) + ".data);")
+            } else if is_list_type(text_slice(curfa2, 0, text_length(curfa2))) {
+                let sfxf2: text = sfx_of_elem(elem_type(text_slice(curfa2, 0, text_length(curfa2))))
+                st = emit_line(st, indent_str(cind + 1) + "basalt_list_" + text_slice(sfxf2, 0, text_length(sfxf2)) + "_free(" + text_slice(lvalue, 0, text_length(lvalue)) + ");")
+            } else {
+                st = emit_line(st, indent_str(cind + 1) + "basalt_struct_" + text_slice(curfa2, 0, text_length(curfa2)) + "_free(" + text_slice(lvalue, 0, text_length(lvalue)) + ");")
+            }
+            st = emit_line(st, indent_str(cind + 1) + text_slice(lvalue, 0, text_length(lvalue)) + " = _bsl_t" + whole_to_text(tidfa) + "; }")
+        } else {
+            st = emit_line(st, text_slice(indt, 0, text_length(indt)) + text_slice(lvalue, 0, text_length(lvalue)) + " = (" + vctfa + ");")
         }
     } else if tag == "IF" {
         let condtext: text = text_slice(core, 3, text_length(core) - 3)
@@ -1161,6 +1454,15 @@ make function gen_stmt(st: list of text, ind: whole, cind: whole) -> list of tex
             let tid7: whole = parse_signed(st[1])
             let eel: text = elem_type(text_slice(et, 0, text_length(et)))
             st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "{ " + c_type_of(text_slice(et, 0, text_length(et))) + " _bsl_t" + whole_to_text(tid7) + " = (" + ectext + "); basalt_list_" + eel + "_free(_bsl_t" + whole_to_text(tid7) + "); }")
+        } else if is_fresh2 {
+            st = sym_find(st, "struct:" + text_slice(et, 0, text_length(et)))
+            if parse_signed(st[1]) >= 0 {
+                st = next_temp(st)
+                let tid8: whole = parse_signed(st[1])
+                st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "{ " + c_type_of(text_slice(et, 0, text_length(et))) + " _bsl_t" + whole_to_text(tid8) + " = (" + ectext + "); basalt_struct_" + text_slice(et, 0, text_length(et)) + "_free(_bsl_t" + whole_to_text(tid8) + "); }")
+            } else {
+                st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "(" + ectext + ");")
+            }
         } else {
             st = emit_line(st, text_slice(indt, 0, text_length(indt)) + "(" + ectext + ");")
         }
@@ -1342,6 +1644,8 @@ make function codegen_program(st: list of text) -> list of text {
                     st = emit_line(st, "return (" + c_type_of(text_slice(fret2, 0, text_length(fret2))) + "){NULL, 0, 0};")
                 } else if fret2 == "text" {
                     st = emit_line(st, "return (BasaltText){NULL, 0};")
+                } else if fret2 != "whole" and fret2 != "small" and fret2 != "byte" and fret2 != "fraction" and fret2 != "truth" {
+                    st = emit_line(st, "return (" + c_type_of(text_slice(fret2, 0, text_length(fret2))) + "){0};")
                 } else {
                     st = emit_line(st, "return (" + c_type_of(text_slice(fret2, 0, text_length(fret2))) + ")0;")
                 }

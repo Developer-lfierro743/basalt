@@ -9,9 +9,10 @@ here is implemented in `src/basaltc.c`; future-stage items are labelled.
 
 - **R1 — Scalars copy.** `whole`, `small`, `byte`, `fraction`, `truth` are
   plain values. Assigning or passing them copies. They cannot dangle.
-- **R2 — `text` and `list of T` are owned.** A `text` value owns a heap buffer;
+- **R2 — `text`, `list of T`, and structs are owned.** A `text` value owns a heap buffer;
   a list owns its element buffer (and, for `list of text`, each element's
-  buffer). Exactly one variable (or temporary) owns it at any time.
+  buffer); a struct owns its owned fields' buffers. Exactly one variable
+  (or temporary) owns it at any time.
 - **R3 — Owned values move.** Assigning a `text`/list variable to another
   variable, passing it as an argument, returning it, or using a `text` in
   `text + text` concatenation **moves** it: the source variable becomes dead
@@ -82,11 +83,17 @@ make function shout(s: text) -> text {
 - Concatenation allocates a fresh buffer and frees both operands (they were
   moved into the operation). `text_length` borrows its argument (the caller
   keeps ownership; it is freed at scope exit / return as usual).
-- Lists (stage 1a) are `{ data, len, cap }` structs with per-element-type
+- Lists (stage 1a/2.0) are `{ data, len, cap }` structs with per-element-type
   helpers (`basalt_list_<elem>_lit/push/get/set/length/free`), generated for
-  `whole/small/byte/fraction/truth/text`. `list_push` grows with `realloc`;
+  `whole/small/byte/fraction/truth/text`, lists thereof, and declared
+  structs. `list_push` grows with `realloc`;
   index reads/writes are bounds-checked (runtime error + exit, never UB);
   freeing a `list of text` frees each element, then the buffer.
+- Structs (stage 2.1) are C structs (`BasaltStruct_<Name>`) with generated
+  clone/free functions per declared struct: clone deep-copies owned fields
+  (text via dup, lists via list clone, structs recursively), free releases
+  them. Struct assignment/pass/return moves the whole value; reading an
+  owned field deep-copies it (same rule as list indexing).
 - Known stage-0/1a limits: a moved-in-one-branch owned value may leak (R8);
   text moved into a discarded expression-statement result is freed
   immediately; division by a zero variable is undefined behaviour (only

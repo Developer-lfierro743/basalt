@@ -90,7 +90,7 @@ make function is_num_type(t: text) -> truth {
 }
 
 make function is_owned_type(t: text) -> truth {
-    return t == "text" or is_list_type(text_slice(t, 0, text_length(t)))
+    return t == "text" or is_list_type(text_slice(t, 0, text_length(t))) or (t != "whole" and t != "small" and t != "byte" and t != "fraction" and t != "truth" and t != "nothing" and t != "")
 }
 
 make function type_depth(t: text) -> whole {
@@ -112,6 +112,64 @@ make function type_valid(t: text) -> truth {
         u = elem_type(text_slice(u, 0, text_length(u)))
     }
     return u == "whole" or u == "small" or u == "byte" or u == "fraction" or u == "truth" or u == "text"
+}
+
+make function is_struct_type(st: list of text, t: text) -> list of text {
+    let u: text = text_slice(t, 0, text_length(t))
+    while is_list_type(text_slice(u, 0, text_length(u))) {
+        u = elem_type(text_slice(u, 0, text_length(u)))
+    }
+    st = sym_find(st, "struct:" + text_slice(u, 0, text_length(u)))
+    if parse_signed(st[1]) >= 0 {
+        st[1] = "1"
+    } else {
+        st[1] = "0"
+    }
+    return st
+}
+
+make function type_known(st: list of text, t: text) -> list of text {
+    if type_depth(text_slice(t, 0, text_length(t))) > 2 {
+        st[1] = "0"
+        return st
+    }
+    let u: text = text_slice(t, 0, text_length(t))
+    while is_list_type(text_slice(u, 0, text_length(u))) {
+        u = elem_type(text_slice(u, 0, text_length(u)))
+    }
+    if u == "whole" or u == "small" or u == "byte" or u == "fraction" or u == "truth" or u == "text" {
+        st[1] = "1"
+        return st
+    }
+    st = is_struct_type(st, text_slice(t, 0, text_length(t)))
+    return st
+}
+
+make function struct_field_type(st: list of text, sname: text, fname: text) -> list of text {
+    st = sym_find(st, "struct:" + text_slice(sname, 0, text_length(sname)))
+    let sidx: whole = parse_signed(st[1])
+    if sidx < 0 {
+        st[1] = ""
+        return st
+    }
+    st = sym_field(st, sidx, 1)
+    let csv: text = st[1]
+    let pp: whole = 0
+    while pp < text_length(csv) {
+        let seg_end: whole = find_byte_from(text_slice(csv, 0, text_length(csv)), pp, 44)
+        if seg_end < 0 {
+            seg_end = text_length(csv)
+        }
+        let seg: text = text_slice(csv, pp, seg_end - pp)
+        let colon9: whole = find_byte_from(text_slice(seg, 0, text_length(seg)), 0, 58)
+        if text_slice(seg, 0, colon9) == fname {
+            st[1] = text_slice(seg, colon9 + 1, text_length(seg) - (colon9 + 1))
+            return st
+        }
+        pp = seg_end + 1
+    }
+    st[1] = ""
+    return st
 }
 
 make function scan_word(s: text, pos: whole) -> text {
@@ -685,7 +743,8 @@ make function expr_check(st: list of text, consume: whole) -> list of text {
             exit_with(1)
         }
         let outerty: text = "list of " + text_slice(elem, 0, text_length(elem))
-        if elem == "" or not type_valid(text_slice(outerty, 0, text_length(outerty))) {
+        st = type_known(st, text_slice(outerty, 0, text_length(outerty)))
+        if elem == "" or st[1] != "1" {
             print "ERROR " + st[12]
             exit_with(1)
         }
@@ -744,6 +803,13 @@ make function expr_check(st: list of text, consume: whole) -> list of text {
                     exit_with(1)
                 }
                 st[7] = whole_to_text(cp4 + 1)
+                st = is_struct_type(st, text_slice(castty, 0, text_length(castty)))
+                let cst: text = st[1]
+                st = is_struct_type(st, text_slice(lt, 0, text_length(lt)))
+                if cst == "1" or st[1] == "1" {
+                    print "ERROR " + st[12]
+                    exit_with(1)
+                }
                 if is_list_type(text_slice(castty, 0, text_length(castty))) or is_list_type(text_slice(lt, 0, text_length(lt))) {
                     print "ERROR " + st[12]
                     exit_with(1)
@@ -851,6 +917,108 @@ make function expr_check(st: list of text, consume: whole) -> list of text {
             st = check_call(st, name)
             let crt: text = st[1]
             rtype = crt
+        } else if cp6 < n and (byte_at(textv, cp6) == 123 or (byte_at(textv, cp6) == 32 and cp6 + 1 < n and byte_at(textv, cp6 + 1) == 123)) {
+            let bpos: whole = cp6
+            while bpos < n and byte_at(textv, bpos) == 32 {
+                bpos = bpos + 1
+            }
+            st = sym_find(st, "struct:" + text_slice(name, 0, text_length(name)))
+            let sidx2: whole = parse_signed(st[1])
+            if sidx2 < 0 {
+                print "ERROR " + st[12]
+                exit_with(1)
+            }
+            st = sym_field(st, sidx2, 1)
+            let scsv: text = st[1]
+            st[7] = whole_to_text(bpos + 1)
+            let provided: list of text = []
+            let cpf: whole = parse_int(st[7])
+            while true {
+                while cpf < text_length(st[9]) and byte_at(st[9], cpf) == 32 {
+                    cpf = cpf + 1
+                }
+                if byte_at(st[9], cpf) == 125 {
+                    break
+                }
+                let winfo2: text = scan_word(text_slice(st[9], 0, text_length(st[9])), cpf)
+                let fname9: text = field(text_slice(winfo2, 0, text_length(winfo2)), 0)
+                let wend9: whole = parse_signed(field(text_slice(winfo2, 0, text_length(winfo2)), 1))
+                st[7] = whole_to_text(wend9)
+                let cpc: whole = parse_int(st[7])
+                if byte_at(st[9], cpc) != 58 {
+                    print "ERROR " + st[12]
+                    exit_with(1)
+                }
+                st[7] = whole_to_text(cpc + 2)
+                st = struct_field_type(st, text_slice(name, 0, text_length(name)), text_slice(fname9, 0, text_length(fname9)))
+                let fty9: text = st[1]
+                if fty9 == "" {
+                    print "ERROR " + st[12]
+                    exit_with(1)
+                }
+                let dup9: truth = false
+                let q9: whole = 0
+                while q9 < list_length(provided) {
+                    if provided[q9] == fname9 {
+                        dup9 = true
+                    }
+                    q9 = q9 + 1
+                }
+                if dup9 {
+                    print "ERROR " + st[12]
+                    exit_with(1)
+                }
+                list_push(provided, fname9)
+                st[8] = text_slice(fty9, 0, text_length(fty9))
+                let fcons: whole = 0
+                if is_owned_type(text_slice(fty9, 0, text_length(fty9))) {
+                    fcons = 1
+                }
+                st = expr_check(st, fcons)
+                let fet: text = st[1]
+                let elit9: text = st[10]
+                st = compat(st, text_slice(fty9, 0, text_length(fty9)), fet, elit9)
+                let cpq: whole = parse_int(st[7])
+                if byte_at(st[9], cpq) == 44 {
+                    st[7] = whole_to_text(cpq + 2)
+                } else {
+                    break
+                }
+                cpf = parse_int(st[7])
+            }
+            let cpe: whole = parse_int(st[7])
+            while cpe < text_length(st[9]) and byte_at(st[9], cpe) == 32 {
+                cpe = cpe + 1
+            }
+            if byte_at(st[9], cpe) != 125 {
+                print "ERROR " + st[12]
+                exit_with(1)
+            }
+            st[7] = whole_to_text(cpe + 1)
+            let pp11: whole = 0
+            while pp11 < text_length(scsv) {
+                let se11: whole = find_byte_from(text_slice(scsv, 0, text_length(scsv)), pp11, 44)
+                if se11 < 0 {
+                    se11 = text_length(scsv)
+                }
+                let sg11: text = text_slice(scsv, pp11, se11 - pp11)
+                let co11: whole = find_byte_from(text_slice(sg11, 0, text_length(sg11)), 0, 58)
+                let fn11: text = text_slice(sg11, 0, co11)
+                let has9: truth = false
+                let q11: whole = 0
+                while q11 < list_length(provided) {
+                    if provided[q11] == fn11 {
+                        has9 = true
+                    }
+                    q11 = q11 + 1
+                }
+                if not has9 {
+                    print "ERROR " + st[12]
+                    exit_with(1)
+                }
+                pp11 = se11 + 1
+            }
+            rtype = name
         } else {
             st = sym_find(st, text_slice(name, 0, text_length(name)))
             let vidx: whole = parse_signed(st[1])
@@ -900,6 +1068,21 @@ make function expr_check(st: list of text, consume: whole) -> list of text {
                 exit_with(1)
             }
             rtype = elem_type(text_slice(rtype, 0, text_length(rtype)))
+            rlit = ""
+            rroot = ""
+        } else if pp < text_length(st[9]) and byte_at(st[9], pp) == 46 {
+            st[7] = whole_to_text(pp + 1)
+            let winfo3: text = scan_word(text_slice(st[9], 0, text_length(st[9])), pp + 1)
+            let fname3: text = field(text_slice(winfo3, 0, text_length(winfo3)), 0)
+            let wend3: whole = parse_signed(field(text_slice(winfo3, 0, text_length(winfo3)), 1))
+            st[7] = whole_to_text(wend3)
+            st = struct_field_type(st, text_slice(rtype, 0, text_length(rtype)), text_slice(fname3, 0, text_length(fname3)))
+            let fty3: text = st[1]
+            if fty3 == "" {
+                print "ERROR " + st[12]
+                exit_with(1)
+            }
+            rtype = fty3
             rlit = ""
             rroot = ""
         } else {
@@ -1210,7 +1393,8 @@ make function check_stmt(st: list of text, ind: whole) -> list of text {
         let tyinfo: text = scan_type(text_slice(rest, 0, text_length(rest)), colon + 1)
         let ty: text = field(text_slice(tyinfo, 0, text_length(tyinfo)), 0)
         let tend: whole = parse_signed(field(text_slice(tyinfo, 0, text_length(tyinfo)), 1))
-        if not type_valid(text_slice(ty, 0, text_length(ty))) {
+        st = type_known(st, text_slice(ty, 0, text_length(ty)))
+        if st[1] != "1" {
             print "ERROR " + st[12]
             exit_with(1)
         }
@@ -1322,6 +1506,59 @@ make function check_stmt(st: list of text, ind: whole) -> list of text {
         let ivt: text = st[1]
         let ilit2: text = st[10]
         st = compat(st, text_slice(ielem, 0, text_length(ielem)), text_slice(ivt, 0, text_length(ivt)), text_slice(ilit2, 0, text_length(ilit2)))
+    } else if tag == "FIELD_ASSIGN" {
+        st[0] = whole_to_text(cur + 1)
+        let restfa: text = text_slice(core, 13, text_length(core) - 13)
+        let sepfa: whole = find_byte_from(text_slice(restfa, 0, text_length(restfa)), 0, 61)
+        let pathfa: text = text_slice(restfa, 0, sepfa - 1)
+        let valfa: text = text_slice(restfa, sepfa + 2, text_length(restfa) - (sepfa + 2))
+        let dotfa: whole = find_byte_from(text_slice(pathfa, 0, text_length(pathfa)), 0, 46)
+        let rootfa: text = text_slice(pathfa, 0, dotfa)
+        st = sym_find(st, text_slice(rootfa, 0, text_length(rootfa)))
+        let faidx: whole = parse_signed(st[1])
+        if faidx < 0 {
+            print "ERROR " + st[12]
+            exit_with(1)
+        }
+        st = sym_field(st, faidx, 5)
+        if st[1] == "1" {
+            print "ERROR " + st[12]
+            exit_with(1)
+        }
+        st = sym_field(st, faidx, 1)
+        let curfa: text = st[1]
+        st = sym_field(st, faidx, 2)
+        let finit: text = st[1]
+        st = sym_field(st, faidx, 3)
+        let fmoved: text = st[1]
+        if finit != "1" or fmoved == "1" {
+            print "ERROR " + st[12]
+            exit_with(1)
+        }
+        let ppos: whole = dotfa + 1
+        while ppos < text_length(pathfa) {
+            let pend: whole = find_byte_from(text_slice(pathfa, 0, text_length(pathfa)), ppos, 46)
+            if pend < 0 {
+                pend = text_length(pathfa)
+            }
+            let fseg: text = text_slice(pathfa, ppos, pend - ppos)
+            st = struct_field_type(st, text_slice(curfa, 0, text_length(curfa)), text_slice(fseg, 0, text_length(fseg)))
+            let ftyfa: text = st[1]
+            if ftyfa == "" {
+                print "ERROR " + st[12]
+                exit_with(1)
+            }
+            curfa = ftyfa
+            ppos = pend + 1
+        }
+        let facons: whole = 0
+        if is_owned_type(text_slice(curfa, 0, text_length(curfa))) {
+            facons = 1
+        }
+        st = check_expr_text(st, valfa, text_slice(curfa, 0, text_length(curfa)), facons)
+        let favt: text = st[1]
+        let falit: text = st[10]
+        st = compat(st, text_slice(curfa, 0, text_length(curfa)), favt, falit)
     } else if tag == "IF" {
         let condtext: text = text_slice(core, 3, text_length(core) - 3)
         st = check_expr_text(st, text_slice(condtext, 0, text_length(condtext)), "truth", 0)
@@ -1456,7 +1693,8 @@ make function check_stmt(st: list of text, ind: whole) -> list of text {
         let ptext: text = text_slice(core, 6, text_length(core) - 6)
         st = check_expr_text(st, text_slice(ptext, 0, text_length(ptext)), "", 0)
         let pt: text = st[1]
-        if pt == "nothing" or is_list_type(text_slice(pt, 0, text_length(pt))) {
+        st = is_struct_type(st, text_slice(pt, 0, text_length(pt)))
+        if pt == "nothing" or is_list_type(text_slice(pt, 0, text_length(pt))) or st[1] == "1" {
             print "ERROR " + st[12]
             exit_with(1)
         }
@@ -1547,6 +1785,7 @@ make function is_reserved_name(name: text) -> truth {
 make function check_program(st: list of text) -> list of text {
     let nl: whole = parse_int(st[13])
     let mains: whole = 0
+    let struct_lines: list of text = []
 
     // pass 1: constants (checked in order) and function registrations
     let cur: whole = 1
@@ -1557,7 +1796,23 @@ make function check_program(st: list of text) -> list of text {
             let core: text = core_line(text_slice(line, 0, text_length(line)))
             let tag: text = first_word(text_slice(core, 0, text_length(core)))
             st[12] = whole_to_text(src_line_of(text_slice(line, 0, text_length(line))))
-            if tag == "CONST" {
+            if tag == "STRUCT" {
+                let rest_s: text = text_slice(core, 7, text_length(core) - 7)
+                let winfo_s: text = scan_word(text_slice(rest_s, 0, text_length(rest_s)), 0)
+                let sname: text = field(text_slice(winfo_s, 0, text_length(winfo_s)), 0)
+                let wend_s: whole = parse_signed(field(text_slice(winfo_s, 0, text_length(winfo_s)), 1))
+                let fields_raw: text = ""
+                if wend_s + 1 < text_length(rest_s) {
+                    fields_raw = text_slice(rest_s, wend_s + 1, text_length(rest_s) - (wend_s + 1))
+                }
+                st = sym_find(st, "struct:" + text_slice(sname, 0, text_length(sname)))
+                if parse_signed(st[1]) >= 0 {
+                    print "ERROR " + st[12]
+                    exit_with(1)
+                }
+                st = sym_add(st, "struct:" + text_slice(sname, 0, text_length(sname)), text_slice(fields_raw, 0, text_length(fields_raw)), 1, 0, 0, 0)
+                list_push(struct_lines, sname + "|" + st[12])
+            } else if tag == "CONST" {
                 let rest: text = text_slice(core, 6, text_length(core) - 6)
                 let winfo: text = scan_word(text_slice(rest, 0, text_length(rest)), 0)
                 let cname: text = field(text_slice(winfo, 0, text_length(winfo)), 0)
@@ -1637,6 +1892,113 @@ make function check_program(st: list of text) -> list of text {
         exit_with(1)
     }
 
+    // struct validation: fields well-formed, containment acyclic
+    let sidx: whole = 0
+    let sstates: list of text = []
+    while sidx < list_length(struct_lines) {
+        list_push(sstates, "0")
+        sidx = sidx + 1
+    }
+    sidx = 0
+    while sidx < list_length(struct_lines) {
+        let sentry: text = struct_lines[sidx]
+        let sname3: text = field_n(text_slice(sentry, 0, text_length(sentry)), 0)
+        let sline3: whole = parse_signed(field_n(text_slice(sentry, 0, text_length(sentry)), 1))
+        st = sym_find(st, "struct:" + text_slice(sname3, 0, text_length(sname3)))
+        let sidx9: whole = parse_signed(st[1])
+        st = sym_field(st, sidx9, 1)
+        let rawcsv: text = st[1]
+        if rawcsv == "" {
+            print "ERROR " + whole_to_text(sline3)
+            exit_with(1)
+        }
+        let fnames3: list of text = []
+        let pp9: whole = 0
+        while pp9 < text_length(rawcsv) {
+            let seg_end9: whole = find_byte_from(text_slice(rawcsv, 0, text_length(rawcsv)), pp9, 44)
+            if seg_end9 < 0 {
+                seg_end9 = text_length(rawcsv)
+            }
+            let seg9: text = text_slice(rawcsv, pp9, seg_end9 - pp9)
+            let colon9: whole = find_byte_from(text_slice(seg9, 0, text_length(seg9)), 0, 58)
+            let fn9: text = text_slice(seg9, 0, colon9)
+            let ft9: text = text_slice(seg9, colon9 + 1, text_length(seg9) - (colon9 + 1))
+            let dup9: truth = false
+            let q9: whole = 0
+            while q9 < list_length(fnames3) {
+                if fnames3[q9] == fn9 {
+                    dup9 = true
+                }
+                q9 = q9 + 1
+            }
+            if dup9 {
+                print "ERROR " + whole_to_text(sline3)
+                exit_with(1)
+            }
+            list_push(fnames3, fn9)
+            st = type_known(st, text_slice(ft9, 0, text_length(ft9)))
+            if st[1] != "1" {
+                print "ERROR " + whole_to_text(sline3)
+                exit_with(1)
+            }
+            pp9 = seg_end9 + 1
+        }
+        sidx = sidx + 1
+    }
+    let progress: whole = 1
+    while progress == 1 {
+        progress = 0
+        let ci: whole = 0
+        while ci < list_length(struct_lines) {
+            if sstates[ci] == "0" {
+                let centry: text = struct_lines[ci]
+                let cname9: text = field_n(text_slice(centry, 0, text_length(centry)), 0)
+                st = sym_find(st, "struct:" + text_slice(cname9, 0, text_length(cname9)))
+                let cidx9: whole = parse_signed(st[1])
+                st = sym_field(st, cidx9, 1)
+                let craw: text = st[1]
+                let ready: truth = true
+                let pp10: whole = 0
+                while pp10 < text_length(craw) {
+                    let se10: whole = find_byte_from(text_slice(craw, 0, text_length(craw)), pp10, 44)
+                    if se10 < 0 {
+                        se10 = text_length(craw)
+                    }
+                    let sg10: text = text_slice(craw, pp10, se10 - pp10)
+                    let co10: whole = find_byte_from(text_slice(sg10, 0, text_length(sg10)), 0, 58)
+                    let ft10: text = text_slice(sg10, co10 + 1, text_length(sg10) - (co10 + 1))
+                    let u10: text = text_slice(ft10, 0, text_length(ft10))
+                    while is_list_type(text_slice(u10, 0, text_length(u10))) {
+                        u10 = elem_type(text_slice(u10, 0, text_length(u10)))
+                    }
+                    let di10: whole = 0
+                    while di10 < list_length(struct_lines) {
+                        let dentry: text = struct_lines[di10]
+                        if field_n(text_slice(dentry, 0, text_length(dentry)), 0) == u10 and sstates[di10] != "2" {
+                            ready = false
+                        }
+                        di10 = di10 + 1
+                    }
+                    pp10 = se10 + 1
+                }
+                if ready {
+                    sstates[ci] = "2"
+                    progress = 1
+                }
+            }
+            ci = ci + 1
+        }
+    }
+    let fi10: whole = 0
+    while fi10 < list_length(struct_lines) {
+        if sstates[fi10] != "2" {
+            let fentry: text = struct_lines[fi10]
+            print "ERROR " + field_n(text_slice(fentry, 0, text_length(fentry)), 1)
+            exit_with(1)
+        }
+        fi10 = fi10 + 1
+    }
+
     // pass 2: check bodies
     cur = 1
     st[0] = "1"
@@ -1672,7 +2034,8 @@ make function check_program(st: list of text) -> list of text {
                     let colon3: whole = find_byte_from(text_slice(seg2, 0, text_length(seg2)), 0, 58)
                     let pn3: text = text_slice(seg2, 0, colon3)
                     let pt3: text = text_slice(seg2, colon3 + 1, text_length(seg2) - (colon3 + 1))
-                    if not type_valid(text_slice(pt3, 0, text_length(pt3))) or pt3 == "nothing" {
+                    st = type_known(st, text_slice(pt3, 0, text_length(pt3)))
+                    if st[1] != "1" {
                         print "ERROR " + st[12]
                         exit_with(1)
                     }
@@ -1688,7 +2051,8 @@ make function check_program(st: list of text) -> list of text {
                 st[0] = whole_to_text(cur + 1)
                 st = check_block(st, 0)
                 let body_ret: text = st[1]
-                if fret2 != "nothing" and fret2 != "" and not type_valid(text_slice(fret2, 0, text_length(fret2))) and not is_list_type(text_slice(fret2, 0, text_length(fret2))) {
+                st = type_known(st, text_slice(fret2, 0, text_length(fret2)))
+                if fret2 != "nothing" and fret2 != "" and st[1] != "1" {
                     print "ERROR " + whole_to_text(header_line)
                     exit_with(1)
                 }

@@ -108,6 +108,13 @@ A language cannot compile itself before it exists. Basalt's answer:
   ABI between Basalt code and engines like Strata; Basalt game code
   shipped in a real Strata slice. Criteria here are intentionally less
   frozen than stages 0–3 — tightening them early would be fiction.
+- **C interop / retrocompatibility (planned, stage 4):** because the
+  native backend emits readable C11, "retrocompatibility" with existing
+  C ecosystems (SDL3, WebGPU/wgpu, engine C APIs) is the long-term plan
+  via the host ABI: `extern`-style declarations for C functions,
+  struct-layout-compatible value types, and callback bridges — designed
+  together with the Strata host functions rather than bolted on. No FFI
+  surface exists yet; generated C today is compiler output, not an API.
 - **Entry:** stage-3 exit met; a Strata slice identified that wants
   Basalt-written logic.
 - **Exit:** agreed at stage-3 exit. Candidate shape: host ABI frozen for

@@ -41,6 +41,10 @@ wasm: $(BUILD)/basaltc
 	clang --target=wasm32 -nostdlib -Os -msign-ext -Wl,--no-entry -Wl,--export=__main_argc_argv -Wl,--export-memory -o $(BUILD)/good_nested.wasm $(BUILD)/good_nested_wasm.c
 	printf '2\n5\n3\n2\n7\nc\n' > $(BUILD)/good_nested.expected
 	node tools/run-wasm.js $(BUILD)/good_nested.wasm | diff - $(BUILD)/good_nested.expected && echo WASM_NESTED_OK
+	./$(BUILD)/basaltc --wasm tests/good_structs.bsl -o $(BUILD)/good_structs_wasm.c
+	clang --target=wasm32 -nostdlib -Os -msign-ext -Wl,--no-entry -Wl,--export=__main_argc_argv -Wl,--export-memory -o $(BUILD)/good_structs.wasm $(BUILD)/good_structs_wasm.c
+	printf '3\n4\n99\nmoved!\n4\n2\n7\n' > $(BUILD)/good_structs.expected
+	node tools/run-wasm.js $(BUILD)/good_structs.wasm | diff - $(BUILD)/good_structs.expected && echo WASM_STRUCTS_OK
 
 test: $(BUILD)/basaltc
 	./$(BUILD)/basaltc examples/hello.bsl -o $(BUILD)/hello.c
@@ -92,7 +96,7 @@ test: $(BUILD)/basaltc
 	@echo "--- stage 1b parser parity (Basalt parser vs C --ast oracle):"
 	./$(BUILD)/basaltc src/bsl/parser_main.bsl -o $(BUILD)/bsl_parser.c
 	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_parser $(BUILD)/bsl_parser.c -lm
-	@for src in tests/lexer_src1.bsl tests/lexer_src2.bsl examples/hello.bsl examples/game_loop.bsl tests/good_lists.bsl tests/good_import.bsl tests/good_nested.bsl; do \
+	@for src in tests/lexer_src1.bsl tests/lexer_src2.bsl examples/hello.bsl examples/game_loop.bsl tests/good_lists.bsl tests/good_import.bsl tests/good_nested.bsl tests/good_structs.bsl; do \
 		./$(BUILD)/basaltc --ast $$src > $(BUILD)/ast_c.out || exit 1; \
 		./$(BUILD)/bsl_parser $$src > $(BUILD)/ast_bsl.out || exit 1; \
 		diff $(BUILD)/ast_c.out $(BUILD)/ast_bsl.out || exit 1; \
@@ -101,7 +105,7 @@ test: $(BUILD)/basaltc
 	@echo "--- stage 1b checker parity (Basalt checker vs C --check oracle):"
 	./$(BUILD)/basaltc src/bsl/checker_main.bsl -o $(BUILD)/bsl_checker.c
 	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_checker $(BUILD)/bsl_checker.c -lm
-	@for src in examples/hello.bsl examples/game_loop.bsl tests/good_casts.bsl tests/good_import.bsl tests/good_lists.bsl tests/good_io.bsl tests/good_clone.bsl tests/good_cond_reassign.bsl tests/good_nested.bsl tests/lexer_src1.bsl tests/lexer_src2.bsl; do \
+	@for src in examples/hello.bsl examples/game_loop.bsl tests/good_casts.bsl tests/good_import.bsl tests/good_lists.bsl tests/good_io.bsl tests/good_clone.bsl tests/good_cond_reassign.bsl tests/good_nested.bsl tests/good_structs.bsl tests/lexer_src1.bsl tests/lexer_src2.bsl; do \
 		./$(BUILD)/basaltc --check $$src > $(BUILD)/chk_c.out 2>/dev/null; ce=$$?; \
 		./$(BUILD)/bsl_checker $$src > $(BUILD)/chk_bsl.out 2>/dev/null; be=$$?; \
 		diff $(BUILD)/chk_c.out $(BUILD)/chk_bsl.out || exit 1; \
@@ -119,7 +123,7 @@ test: $(BUILD)/basaltc
 	@echo "--- stage 1b codegen parity (Basalt codegen vs C compiler, behaviour):"
 	./$(BUILD)/basaltc src/bsl/codegen_main.bsl -o $(BUILD)/bsl_codegen.c
 	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_codegen $(BUILD)/bsl_codegen.c -lm
-	@for src in examples/hello.bsl examples/game_loop.bsl tests/good_casts.bsl tests/good_lists.bsl tests/good_io.bsl tests/good_clone.bsl tests/good_cond_reassign.bsl tests/good_import.bsl tests/good_nested.bsl tests/lexer_src1.bsl tests/lexer_src2.bsl; do \
+	@for src in examples/hello.bsl examples/game_loop.bsl tests/good_casts.bsl tests/good_lists.bsl tests/good_io.bsl tests/good_clone.bsl tests/good_cond_reassign.bsl tests/good_import.bsl tests/good_nested.bsl tests/good_structs.bsl tests/lexer_src1.bsl tests/lexer_src2.bsl; do \
 		./$(BUILD)/basaltc $$src -o $(BUILD)/cg_c.c && $(CC) -O2 -std=c11 -o $(BUILD)/cg_c $(BUILD)/cg_c.c -lm && ./$(BUILD)/cg_c > $(BUILD)/cg_c.out; ce=$$?; \
 		./$(BUILD)/bsl_codegen $$src -o $(BUILD)/cg_bsl.c || exit 1; \
 		$(CC) -O2 -std=c11 -o $(BUILD)/cg_bsl $(BUILD)/cg_bsl.c -lm || exit 1; \
@@ -133,7 +137,7 @@ test: $(BUILD)/basaltc
 	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_codegen2 $(BUILD)/bsl_codegen2.c -lm || exit 1
 	./$(BUILD)/bsl_codegen2 src/bsl/codegen_main.bsl -o $(BUILD)/bsl_codegen3.c || exit 1
 	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_codegen3 $(BUILD)/bsl_codegen3.c -lm || exit 1
-	@for src in examples/hello.bsl examples/game_loop.bsl tests/good_lists.bsl tests/good_import.bsl tests/good_nested.bsl; do \
+	@for src in examples/hello.bsl examples/game_loop.bsl tests/good_lists.bsl tests/good_import.bsl tests/good_nested.bsl tests/good_structs.bsl; do \
 		./$(BUILD)/bsl_codegen2 $$src -o $(BUILD)/fp2.c || exit 1; \
 		$(CC) -O2 -std=c11 -o $(BUILD)/fp2_prog $(BUILD)/fp2.c -lm || exit 1; \
 		./$(BUILD)/fp2_prog > $(BUILD)/fp2.out; \

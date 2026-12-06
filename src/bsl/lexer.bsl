@@ -72,6 +72,8 @@ make function keyword_code(word: text) -> whole {
         return 24
     } else if word == "of" {
         return 25
+    } else if word == "struct" {
+        return 48
     }
     return 1
 }
@@ -214,6 +216,9 @@ make function tokenize(src: text) -> list of text {
             } else if c == 44 {
                 kind = 32
                 lexeme = ","
+            } else if c == 46 {
+                kind = 49
+                lexeme = "."
             } else if c == 58 {
                 kind = 33
                 lexeme = ":"
