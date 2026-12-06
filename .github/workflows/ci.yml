@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Security note: no ${{ ... }} expressions derived from event payloads
+# (issue/PR titles, bodies, commit messages, refs) are used anywhere in
+# this workflow. Every run step is a static command (apt-get, make), so
+# there is no script-injection surface. Keep it that way.
+
+jobs:
+  build:
+    name: Build and test (stage 0)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install clang and wasm-ld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+
+      - name: Build basaltc and run the test suite
+        run: make test
+
+      - name: Build the WebAssembly examples and run them under Node
+        run: make wasm

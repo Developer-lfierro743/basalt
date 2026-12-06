@@ -1,53 +1,99 @@
+<div align="center">
+
 # Basalt
 
-Basalt is Luis's general-purpose programming language. Source files use the
-`.bsl` extension. It is designed to be English-readable, lean, and strict:
-a small frozen core (v0.1), a strict compile-time checker, and strict
-memory rules — all compiled ahead-of-time, never interpreted at runtime.
+**A small, strict, English-readable general-purpose programming language.**
 
-Basalt exists because the languages Luis already tried for his game work —
-Rust, Go, KMP, and Java among them — were too bloated for what he wants to
-build. Basalt aims at the opposite end: a small language that gets out of
-the way, with rules the compiler enforces instead of conventions the
-programmer has to remember.
+[![CI](https://github.com/Developer-lfierro743/basalt/actions/workflows/ci.yml/badge.svg)](https://github.com/Developer-lfierro743/basalt/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![Status](https://img.shields.io/badge/status-stage%200%20%C2%B7%20early%20alpha-orange)
+![Source files](https://img.shields.io/badge/source-.bsl-blue)
 
-## The bootstrap answer (read this first)
+</div>
 
-How does a new language compile itself before it exists? It can't — that's
-the chicken-and-egg problem, and Basalt solves it head-on:
+> **⚠️ Project status — early alpha.** Basalt is a young language in active,
+> early development. The stage-0 compiler works and is tested, but **bugs are
+> expected**, the language and compiler may change incompatibly between
+> versions, and Basalt is **not ready for production use**. Found a bug? Please
+> [file an issue](https://github.com/Developer-lfierro743/basalt/issues) with a
+> minimal `.bsl` reproduction — see [Contributing](#contributing).
 
-- **Stage 0 — hand-written C compiler (`src/basaltc.c`).** The first
-  `basaltc` is written by hand in C. It reads frozen Basalt v0.1 syntax,
-  type/move-checks it, and emits C11. C is chosen because a C compiler is
-  available practically everywhere Basalt will ever want to run.
-- **Stage 1 — rewrite `basaltc` in Basalt.** Stage 0 compiles the Basalt
-  source of the new compiler, producing `basaltc` v1. From here on the
-  compiler is ordinary Basalt code.
-- **Stage 2 — self-hosted, with lists and modules.** The compiler now
-  compiles itself (see the fixed-point test in `docs/ROADMAP.md`) and grows
-  the bigger language features a real compiler needs.
-- **Stage 3 — native Wasm-GC emitter, and beyond.** A direct Wasm-GC
-  backend joins the C backend; later stages harden native targets and the
-  Strata integration. See `docs/ROADMAP.md` for stages 0–4, entry/exit
-  criteria, backend strategy, and risks.
+Basalt source files use the `.bsl` extension. The language is lean and
+strict: a small frozen core (v0.1), a strict compile-time checker, and strict
+memory rules — compiled ahead-of-time, never interpreted at runtime.
 
-Stage 0 is **done and verified** (see "Honest status" below): the C
-bootstrap compiles the examples natively and to plain wasm32, and
-`make test` passes.
+Basalt exists because the languages already tried for game work — Rust, Go,
+KMP, and Java among them — were too bloated for the job. Basalt aims at the
+opposite end: a small language that gets out of the way, with rules the
+compiler enforces instead of conventions the programmer has to remember.
 
-## A first program
+## Quick start
+
+**Requirements:** a C11 compiler (`cc`, `gcc`, or `clang`) and `make`.
+For the WebAssembly target you additionally need `clang` (with `wasm-ld`)
+and [Node.js](https://nodejs.org/) to run the test host.
+
+```sh
+git clone https://github.com/Developer-lfierro743/basalt.git
+cd basalt
+
+make        # builds build/basaltc — the stage-0 bootstrap compiler
+make test   # runs the full test suite (native + expected-failure tests)
+```
+
+Compile and run the hello-world example:
+
+```sh
+./build/basaltc examples/hello.bsl -o build/hello.c
+cc -O2 -std=c11 build/hello.c -o build/hello -lm
+./build/hello
+```
+
+Output:
+
+```
+Hello, Basalt!
+total: 20
+answer: 22
+doubled price: 3
+total is at least 20
+word length: 6
+1
+2
+3
+```
+
+Compile the same program to WebAssembly (plain wasm32 MVP) and run it:
+
+```sh
+make wasm   # basaltc --wasm -> clang wasm32 -> Node host (tools/run-wasm.js)
+```
+
+## Hello, Basalt
 
 ```basalt
-// examples/hello.bsl is the fuller version of this
+make function greet(name: text) -> text {
+    return "Hello, " + name + "!"
+}
+
 make main function {
-    let greeting: text = "Hello, " + "Basalt"
+    let greeting: text = greet("Basalt")
     print greeting
+
+    let total: whole = 40 + 2
+    if total >= 42 {
+        print "answer found"
+    }
 }
 ```
 
-## Language at a glance (frozen v0.1)
+See [`examples/hello.bsl`](examples/hello.bsl) for the fuller tour and
+[`examples/game_loop.bsl`](examples/game_loop.bsl) for a headless
+fixed-timestep game loop written in pure Basalt.
 
-Comments start with `//`. A file is a sequence of top-level forms:
+## The language at a glance (v0.1, frozen)
+
+Comments start with `//`. A program is a sequence of top-level forms:
 
 ```basalt
 import "other.bsl"
@@ -63,117 +109,140 @@ make main function {
 }
 ```
 
-- Exactly one `make main function {}` per program. Functions that return
-  nothing use `-> nothing` (void).
-- Types: `whole`, `small`, `byte`, `fraction`, `truth`, `text`, `nothing`.
-  Lists are **not** part of v0.1 — they are a stage-2 feature.
-- Statements: `let name: TYPE = expr`, `let name: TYPE` (assigned later),
-  `name = expr`, `if {} else if {} else {}`, `while {}`, `return [expr]`,
-  `print expr`, `break`, `continue`.
-- Expressions: `or`, `and`, `not`; `== != < <= > >=`; `+ - * / %`; unary
-  `-`; calls `f(...)`; casts ``expr as TYPE``; literals `123`, `1.5`,
-  `true`, `"text"`. `+` on text concatenates.
-- Builtins: `text_length(text) -> whole`, `whole_to_text(whole) -> text`,
-  `fraction_to_text(fraction) -> text`. `print` accepts any scalar or text.
+| Concept | Syntax |
+|---|---|
+| Entry point (exactly one) | `make main function { ... }` |
+| Functions | `make function name(p: TYPE) -> TYPE { ... }` (`-> nothing` = void) |
+| Constants | `make constant NAME: TYPE = literal` |
+| Variables | `let x: TYPE = expr` · `let x: TYPE` (assigned later) |
+| Control flow | `if / else if / else`, `while`, `break`, `continue`, `return` |
+| Output | `print expr` (any scalar or `text`) |
+| Casts | `expr as TYPE` |
+| Operators | `or and not` · `== != < <= > >=` · `+ - * / %` · unary `-` |
+| Imports | `import "path.bsl"` (relative to the importing file) |
 
-### The strict checker
+**Types:** `whole` (i64) · `small` (i32) · `byte` (u8) · `fraction` (f64) ·
+`truth` (bool) · `text` (owned string) · `nothing` (void).
+
+**Builtins:** `text_length(text) -> whole`, `whole_to_text(whole) -> text`,
+`fraction_to_text(fraction) -> text`. `+` on `text` concatenates.
+
+The full grammar, checker rules, and error catalogue are in
+[`docs/SPEC.md`](docs/SPEC.md).
+
+## Strict by design
 
 Basalt does not trust the programmer, politely:
 
 - **No implicit conversions.** `whole` and `fraction` never mix silently.
-  The only slack is *fitting literal narrowing* (e.g. the literal `5` may
-  initialise a `small`). Anything else needs an explicit ``as TYPE`` cast.
+  The only slack is *fitting literal narrowing* (`let b: byte = 7` is fine,
+  `= 700` is an error). Everything else needs an explicit `as TYPE` cast or
+  a builtin such as `whole_to_text`.
 - **Use-before-assign is a compile error.** A `let` without a value must be
   assigned on every path before it is read.
-- **Text moves.** Assigning, passing, or returning a `text` value moves it.
-  Using it afterwards is a compile error (see `tests/bad_move.bsl`).
-  `print` borrows — printing a text value does not move it.
-- **Type errors are compile errors.** `let x: whole = 1.5` must fail
-  (see `tests/bad_type.bsl`). There is no runtime type-error surprise.
+- **`text` moves.** Assigning, passing, or returning a `text` value moves
+  it; using it afterwards is a compile error. `print` borrows — printing a
+  text value does not move it.
+- **Type errors are compile errors.** `let x: whole = 1.5` fails at compile
+  time (try it: `tests/bad_type.bsl`). There are no runtime type surprises.
+
+```basalt
+let msg: text = "hello"
+let n: whole = text_length(msg)   // msg is moved here
+print msg                         // error: use after move
+```
+
+Memory ownership rules (R1–R8), and how they map to the C and WebAssembly
+backends, are documented in [`docs/MEMORY-MODEL.md`](docs/MEMORY-MODEL.md).
+
+## Backends
+
+- **Native (C11)** — `basaltc file.bsl -o out.c`, then build with any C11
+  compiler. This is the primary, fully verified backend.
+- **WebAssembly, Phase A (plain wasm32 MVP)** — `basaltc --wasm` emits C
+  with a no-libc runtime: printing goes through host imports
+  (`basalt.print_i32/print_i64/print_f64/print_bool/print_str`) and
+  allocation is a bump arena inside the instance. Verified under Node via
+  `make wasm`; the same ABI works in a browser host. See
+  [`docs/wasm-gc-plan.md`](docs/wasm-gc-plan.md).
+- **WebAssembly, Phase B (native Wasm-GC emitter)** — planned for stage 3.
+
+## Bootstrap roadmap
+
+How does a new language compile itself before it exists? It can't — that is
+the chicken-and-egg problem, and Basalt solves it head-on:
+
+| Stage | Goal | Status |
+|---|---|---|
+| 0 | Hand-written C bootstrap compiler (`src/basaltc.c`) emitting C11 + wasm32 | ✅ Done, verified |
+| 1 | Rewrite `basaltc` in Basalt, compiled by stage 0 | Planned |
+| 2 | Self-hosted compiler (fixed-point test), lists and modules | Planned |
+| 3 | Native Wasm-GC emitter; Strata engine host ABI | Planned |
+
+Details, entry/exit criteria, risks, and open questions:
+[`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Repository layout
 
 ```
-/root/basalt
-├── README.md                  <- this file
-├── Makefile                   <- build, test, and wasm targets
+basalt/
+├── README.md            <- this file
+├── LICENSE              <- MIT
+├── Makefile             <- build / test / wasm targets
+├── CHANGELOG.md
+├── CONTRIBUTING.md
 ├── docs/
-│   ├── SPEC.md                <- v0.1 language specification
-│   ├── MEMORY-MODEL.md        <- ownership/move rules
-│   ├── ROADMAP.md             <- stages 0-4, backends, Strata plan, risks
-│   └── wasm-gc-plan.md        <- Phase A wasm32 (done) / Phase B Wasm-GC plan
-├── examples/
-│   ├── hello.bsl              <- greeting, functions, arithmetic, if/while
-│   └── game_loop.bsl          <- headless fixed-timestep game loop
-├── tests/                     <- bad_*.bsl must fail; good_*.bsl must run
+│   ├── SPEC.md          <- v0.1 language specification
+│   ├── MEMORY-MODEL.md  <- ownership and move rules
+│   ├── ROADMAP.md       <- stages 0-4, backends, risks
+│   └── wasm-gc-plan.md  <- wasm32 Phase A (done) / Wasm-GC Phase B plan
+├── examples/            <- hello.bsl, game_loop.bsl
+├── tests/               <- bad_*.bsl must fail; good_*.bsl must run
 ├── tools/
-│   └── run-wasm.js            <- Node host runner for Phase-A wasm32 modules
+│   └── run-wasm.js      <- Node host runner for Phase-A wasm32 modules
 └── src/
-    └── basaltc.c              <- stage-0 compiler, hand-written in C (done)
+    └── basaltc.c        <- stage-0 compiler, hand-written in C
 ```
 
-Build and run (stage 0, verified):
+## Documentation
 
-```sh
-make                                   # builds build/basaltc
-make test                              # examples + all bad/good tests
-./build/basaltc examples/hello.bsl -o build/hello.c
-cc build/hello.c -o build/hello && ./build/hello
-make wasm                              # .bsl -> wasm32, runs under Node
-```
+| Document | Contents |
+|---|---|
+| [`docs/SPEC.md`](docs/SPEC.md) | Grammar, types, checker rules, error catalogue |
+| [`docs/MEMORY-MODEL.md`](docs/MEMORY-MODEL.md) | Ownership, moves, C/wasm mappings |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Bootstrap stages, Strata integration plan |
+| [`docs/wasm-gc-plan.md`](docs/wasm-gc-plan.md) | WebAssembly strategy (Phase A done, Phase B planned) |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release history |
 
-## Build and run
+## Project status and known limitations
 
-The compiler CLI:
+**Works today (stage 0, verified by `make test` and `make wasm`):** the
+frozen v0.1 syntax; the strict checker; the C bootstrap compiler; both
+examples running natively; seven `bad_*.bsl` programs correctly rejected;
+imports; and the Phase-A wasm32 backend.
 
-```
-basaltc file.bsl -o out.c     # emits C11 (native)
-basaltc --wasm file.bsl -o out.c   # emits no-libc C for clang wasm32
-```
+**Not yet implemented:** `list of T` and structs (later stages; the compiler
+rejects them with a clear error today), modules beyond plain `import`, text
+constants, a Wasm-GC native emitter, and any Strata host-function ABI.
 
-Stage-0 build and run (all verified — `make test` passes, exit 0):
+**Known stage-0 limitations (bugs may exist beyond these):**
 
-```sh
-make                                   # builds build/basaltc
-./build/basaltc examples/hello.bsl -o build/hello.c
-cc build/hello.c -o build/hello && ./build/hello
-# expected-failure tests really should fail:
-./build/basaltc tests/bad_move.bsl -o build/bad_move.c   # error: use-after-move
-./build/basaltc tests/bad_type.bsl -o build/bad_type.c   # error: type mismatch
-```
+- Division by a zero *variable* is undefined behaviour (only literal zero is
+  a compile error).
+- A `text` moved in one branch of an `if` may leak on the other branch
+  (leak-safe by design; see MEMORY-MODEL R8).
+- The wasm arena is 256 KiB, never reused within a run.
+- This is an early alpha: expect crashes, wrong codegen edge cases, and
+  breaking changes. Please report what you find.
 
-WebAssembly Phase A is **done and verified**: `basaltc --wasm` emits C with
-a no-libc runtime (host printing via `basalt.print_*` imports, bump-arena
-allocation), clang links it to plain wasm32 MVP, and `make wasm` runs both
-examples under Node with output identical to native. A native Wasm-GC
-emitter (stage 3) is still planned — see `docs/wasm-gc-plan.md`.
+## Contributing
 
-## Honest status
+Bug reports and contributions are welcome — see
+[`CONTRIBUTING.md`](CONTRIBUTING.md). In short: `make test` and `make wasm`
+must pass, expected-failure tests go in `tests/bad_*.bsl`, runnable tests in
+`tests/good_*.bsl`, and bug reports need a minimal `.bsl` reproduction.
 
-- **Done and verified (stage 0):** the frozen v0.1 syntax, the strict
-  checker (no implicit conversions beyond fitting literals, definite
-  assignment, text move rules, missing-return analysis), `basaltc` in C
-  emitting C11, both examples running natively, seven `bad_*.bsl` programs
-  correctly rejected, two extra `good_*.bsl` programs matching expected
-  output, imports, and the Phase-A wasm32 backend (`make wasm`, Node).
-  Full spec: `docs/SPEC.md`, memory rules: `docs/MEMORY-MODEL.md`.
-- **Not in stage 0:** lists (stage-2 spec only — rejected with an error in
-  v0.1 programs), modules beyond a plain `import`, structs, a native
-  Wasm-GC emitter (stage 3), and any Strata host-function ABI (designed
-  later; see `docs/ROADMAP.md`).
-- **Known stage-0 limits:** division by a zero variable is undefined
-  behaviour (only literal zero is caught); a `text` moved in one branch of
-  an `if` may leak under the other branch (leak-safe by design, see
-  MEMORY-MODEL R8); the wasm arena is 256 KiB with no reuse until the
-  instance exits; ASan could not be run on the dev phone (its allocator
-  cannot initialise under this environment — native runs were checked with
-  glibc `MALLOC_CHECK_`/`MALLOC_PERTURB_` instead).
+## License
 
-## Where to go next
-
-- `docs/ROADMAP.md` — bootstrap stages 0–4 with entry/exit criteria, the
-  self-compile fixed-point test, backend strategy, the Strata: Primordial
-  integration plan, and risks/open questions.
-- `examples/game_loop.bsl` — what "a game in Basalt" looks like with no
-  graphics: a fixed-timestep accumulator in `fraction`, `whole` entity
-  coordinates, and chase logic in functions.
+Released under the [MIT License](LICENSE). Copyright © 2026 Luis
+(Developer-lfierro743).
