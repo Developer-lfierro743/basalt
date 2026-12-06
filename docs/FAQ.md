@@ -238,6 +238,26 @@ want to see (and shape) a small strict language being built in public,
 or to write game logic/tools in it. It's early, it's honest about
 being early, and it's moving fast.
 
+### 29. Is this easy to type code with this programming language?
+
+For most programs, yes. The syntax is familiar (braces, `if`/`while`,
+functions), keywords are English words, semicolons are optional, and
+the checker catches type/assignment/move mistakes at compile time
+instead of at runtime — typos and type mix-ups surface immediately,
+which makes writing code *feel* fast. `examples/hello.bsl` and
+`examples/game_loop.bsl` are deliberately boring to read.
+
+The honest friction: ownership moves. Passing a `text`, list, or struct
+to a function moves it, so code that reuses a value has to be structured
+around that (the compiler will tell you, precisely, when you get it
+wrong — see Q9/Q10). Large programs also feel the missing pieces:
+no classes, no exceptions, no package ecosystem yet (structs and nested
+lists exist; modules and FFI are staged). Day-to-day game logic and
+tools: easy to type. Compiler-scale plumbing: workable, more verbose
+than Go — the self-hosted compiler in `src/bsl/` is the proof, and
+also the evidence of where the friction lives.
+
+
 ---
 
 Still curious? [`docs/SPEC.md`](SPEC.md) is the language spec,

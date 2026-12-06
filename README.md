@@ -120,17 +120,20 @@ make main function {
 | Casts | `expr as TYPE` |
 | Operators | `or and not` · `== != < <= > >=` · `+ - * / %` · unary `-` |
 | Imports | `import "path.bsl"` (relative to the importing file) |
+| Structs | `make struct Point { x: whole, y: whole }` · literal `Point { x: 1, y: 2 }` · `p.x`, `p.x = 9` |
 
 **Types:** `whole` (i64) · `small` (i32) · `byte` (u8) · `fraction` (f64) ·
 `truth` (bool) · `text` (owned string) · `nothing` (void) ·
-`list of T` (owned list; literals `[1, 2, 3]`, indexing `xs[i]`, index
-assignment `xs[i] = v`).
+`list of T` (owned list, nesting depth ≤ 2; literals `[1, 2, 3]`, indexing
+`xs[i]`, index assignment `xs[i] = v`) · declared struct names
+(`Point`, `Label`, …; owned values with deep-copy field reads).
 
 **Builtins:** `text_length(text) -> whole`, `whole_to_text(whole) -> text`,
 `fraction_to_text(fraction) -> text`. `+` on `text` concatenates.
 Lists: `list_length(xs)`, `list_get(xs, i)`, `list_push(xs, v)` (append in
-place). Stage-1a text/host: `byte_at`, `text_of_byte`, `text_slice`,
-`read_file`, `write_file` (native; trap in wasm), `arg_count`, `arg_at`.
+place), `list_clone(xs)` (deep copy). Stage-1a text/host: `byte_at`,
+`text_of_byte`, `text_slice`, `read_file`, `write_file` (native; trap in
+wasm), `arg_count`, `arg_at`, `exit_with`.
 `print` accepts any scalar or `text` (not lists).
 
 The full grammar, checker rules, and error catalogue are in
@@ -146,16 +149,21 @@ Basalt does not trust the programmer, politely:
   a builtin such as `whole_to_text`.
 - **Use-before-assign is a compile error.** A `let` without a value must be
   assigned on every path before it is read.
-- **Owned values move.** Assigning, passing, or returning a `text` or list
-  value moves it. Using it afterwards is a compile error.
-  `print` and list indexing borrow — they do not move.
+- **Owned values move.** Assigning, passing, or returning a `text`, list,
+  or struct value moves it. Using it afterwards is a compile error.
+  `print`, comparisons, and list/field indexing borrow — they do not move
+  (owned-element reads return deep copies).
 - **Type errors are compile errors.** `let x: whole = 1.5` fails at compile
   time (try it: `tests/bad_type.bsl`). There are no runtime type surprises.
 
 ```basalt
+make function length_of(s: text) -> whole {
+    return text_length(s)
+}
+
 let msg: text = "hello"
-let n: whole = text_length(msg)   // msg is moved here
-print msg                         // error: use after move
+let n: whole = length_of(msg)   // msg is moved into the call
+print msg                       // error: use after move
 ```
 
 Memory ownership rules (R1–R8), and how they map to the C and WebAssembly
@@ -164,7 +172,8 @@ backends, are documented in [`docs/MEMORY-MODEL.md`](docs/MEMORY-MODEL.md).
 ## Backends
 
 - **Native (C11)** — `basaltc file.bsl -o out.c`, then build with any C11
-  compiler. This is the primary, fully verified backend.
+  compiler. This is the primary, fully verified backend. Both compilers
+  (the C bootstrap and the self-hosted Basalt compiler) emit it.
 - **WebAssembly, Phase A (plain wasm32 MVP)** — `basaltc --wasm` emits C
   with a no-libc runtime: printing goes through host imports
   (`basalt.print_i32/print_i64/print_f64/print_bool/print_str`) and
@@ -233,30 +242,35 @@ basalt/
 
 ## Project status and known limitations
 
-**Works today (stage 0 + stage 1a, verified by `make test` and `make wasm`):**
-the frozen v0.1 syntax; the strict checker; the C bootstrap compiler; both
-examples running natively; ten `bad_*.bsl` programs correctly rejected;
-runnable `good_*.bsl` programs (casts, imports, lists, host IO) matching
-expected output; imports; lists (`list of T`) with bounds-checked indexing;
-text byte access and native file/argv host builtins; and the Phase-A wasm32
-backend (lists included; file IO traps in the sandbox). Stage 1b slice 1
-is also done: the lexer rewritten in Basalt (`src/bsl/lexer.bsl`) produces
-token streams byte-identical to the C lexer (parity-checked in
-`make test` against `basaltc --tokens`).
+**Works today (stages 0–2.1, verified by `make test` and `make wasm`):**
+the frozen v0.1 syntax plus stage-2 structs and nested lists; the strict
+checker; both compilers (C bootstrap and self-hosted Basalt — fixed-point
+verified in `make test`); both examples running natively; fourteen
+`bad_*.bsl` programs correctly rejected with matching error lines;
+runnable `good_*.bsl` programs (casts, imports, lists, nested lists,
+structs, host IO, conditional moves) matching expected output; imports
+with exact cycle detection; text byte access and native file/argv host
+builtins; and the Phase-A wasm32 backend from both compilers (lists,
+nested lists, and structs included; file IO/argv trap in the sandbox).
+Lexer, parser, checker, and codegen each have parity harnesses against
+the C compiler (`--tokens`, `--ast`, `--check`, behaviour diffs).
 
-**Not yet implemented:** structs (later stages; the compiler rejects them
-with a clear error today), lists of lists, modules beyond plain `import`,
-text/list constants, a Wasm-GC native emitter, and any Strata
-host-function ABI. Stage 1b — rewriting `basaltc` itself in Basalt — is next.
+**Not yet implemented:** struct forward references (declare before use),
+list nesting deeper than 2, modules beyond plain `import`, text/list
+constants, a wasm host filesystem/argv, any FFI/host ABI (SDL3/WebGPU-
+style C interop is stage-4 planned work — see `docs/ROADMAP.md`), and a
+Wasm-GC native emitter (stage 3). Next up in stage 2: modules.
 
-**Known stage-0 limitations (bugs may exist beyond these):**
+**Known limitations (bugs may exist beyond these):**
 
 - Division by a zero *variable* is undefined behaviour (only literal zero is
   a compile error).
-- A `text` moved in one branch of an `if` may leak on the other branch
+- A value moved in one branch may leak on the other branch
   (leak-safe by design; see MEMORY-MODEL R8).
 - The wasm arena is 256 KiB, never reused within a run; `read_file`/
   `write_file`/`arg_at` trap in wasm (no host FS/argv yet).
+- Structs and list nesting are declare-before-use / depth-limited by
+  design (see SPEC); forward references are a later stage.
 - This is an early alpha: expect crashes, wrong codegen edge cases, and
   breaking changes. Please report what you find.
 
