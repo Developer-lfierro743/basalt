@@ -47,6 +47,15 @@ A language cannot compile itself before it exists. Basalt's answer:
   features — scalars, `text`, functions, recursion), compiled by the
   stage-0 compiler. This proves the language is sufficient to build its
   own tooling before it grows.
+- **Stage 1a (done, decision update):** the "only stage-0 features"
+  premise proved impossible — stage-0 Basalt cannot read a single
+  character of input, read/write files, or hold a collection. By explicit
+  decision (option B), lists and minimal host/text builtins were pulled
+  forward from stage 2 into the C bootstrap first: `list of T` with
+  indexing/`list_push`/`list_length`/`list_get`, plus `byte_at`,
+  `text_of_byte`, `text_slice`, `read_file`, `write_file`, `arg_count`,
+  `arg_at` (native; wasm traps for FS/argv). Stage 1b — the rewrite
+  itself, in slices (lexer → parser → checker → codegen) — is next.
 - **Entry:** stage-0 exit met; stage-0 compiler trusted as the reference.
 - **Exit:** the Basalt-written compiler passes the same test suite as
   stage 0 (examples run identically, expected-failure tests still fail),
@@ -60,7 +69,8 @@ A language cannot compile itself before it exists. Basalt's answer:
 - **Goal:** the compiler lives full-time in Basalt and compiles itself as
   a matter of routine (fixed-point test re-run with the stage-2 compiler
   on both sides). Add the features a growing language needs: lists
-  (stage-2 spec only — deliberately absent from v0.1), and a real module
+  (**pulled forward into stage 1a** — literal/index/push builtins shipped;
+  remaining: lists of lists), and a real module
   system building on the plain `import "x.bsl"` form. Compiler data
   structures (ASTs, symbol tables) become expressible properly.
 - **Entry:** stage-1 exit met, including the fixed-point test.

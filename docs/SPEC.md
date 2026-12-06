@@ -41,7 +41,7 @@ to grow until a real program proves it is needed.
 | `truth`   | boolean            | `bool`      |
 | `text`    | owned string       | heap struct |
 | `nothing` | no value (void)    | `void`      |
-| `list of T` | — stage 2 only   | rejected in stage 0 with an error |
+| `list of T` | owned list (T = any value type except `list`/`nothing`) | heap array |
 
 There is **no null value** in Basalt. Absence must be modelled explicitly
 (stage 2+ will design sum/option types; stage 0 simply has no way to say
@@ -68,9 +68,9 @@ make main function {                     // exactly one per program
   errors — import each file once.
 - Functions returning nothing use `-> nothing`. The `-> TYPE` annotation is
   required. `main` cannot be called.
-- Constants (stage 0): `whole`/`small`/`byte`/`fraction`/`truth` only, value
-  must be a literal (optionally negated or cast literal). Text/list constants
-  are a later stage and are rejected today.
+- Constants (stage 0/1a): `whole`/`small`/`byte`/`fraction`/`truth` only, value
+  must be a literal (optionally negated or cast literal). Text and list
+  constants are a later stage and are rejected today.
 
 ## 5. Statements
 
@@ -78,6 +78,7 @@ make main function {                     // exactly one per program
 let x: whole = 5        // declaration with initializer
 let y: whole            // declaration; must be assigned before any read
 y = 6                   // assignment
+xs[i] = 7               // index assignment (list must already hold i)
 if cond { } else if cond2 { } else { }
 while cond { }
 return expr             // or bare `return` in a nothing function
@@ -121,6 +122,44 @@ Builtins: `text_length(text) -> whole` (consumes its argument),
 `whole_to_text(whole) -> text`, `fraction_to_text(fraction) -> text`
 (formats like C `%.10g`).
 
+**Lists (stage 1a, pulled forward from stage 2 by decision):**
+
+```basalt
+let xs: list of whole = [10, 20, 30]   // literal; [] takes its type from context
+list_push(xs, 40)                      // append in place (xs must be a variable)
+let n: whole = list_length(xs)         // borrows; xs stays usable
+let second: whole = xs[1]              // indexing; bounds-checked at runtime
+xs[0] = 5                              // index assignment
+```
+
+- List literals `[a, b, ...]` need one element type (from context or the
+  first element); mixing types is an error. `[]` needs a list type from
+  context (declaration, assignment, return, or parameter).
+- `list_length` and indexing **borrow** the list. `list_get(xs, i)` is the
+  builtin spelling of `xs[i]`; for `list of text`, indexing/`list_get`
+  returns a *copy* of the element (the list keeps its original).
+- `list_push(xs, v)` appends in place; its first argument must be a list
+  variable. A `text` value argument is moved into the list.
+- Lists are owned values like `text`: assignment/pass/return moves them,
+  scope exit frees the buffer and (for `list of text`) every element.
+- There are no list operators: `==`, ordering, and arithmetic on lists are
+  compile errors (compare lengths or elements instead). `print` rejects
+  lists. Lists of lists are not supported yet.
+- **Bounds:** indexing or index-assignment outside `0 ..< length` is a
+  *runtime* trap (native: error message + exit; wasm: trap), not undefined
+  behaviour. The checker cannot know lengths statically in general.
+
+**Text/host builtins (stage 1a; all borrow their `text` arguments):**
+`byte_at(text, whole) -> whole` (byte 0–255, bounds-trapped),
+`text_of_byte(whole) -> text` (argument must be 0–255, trapped otherwise),
+`text_slice(text, start, len) -> text` (fresh copy, bounds-trapped),
+`read_file(path) -> text` and `write_file(path, content) -> nothing`
+(native only today — in the wasm sandbox they trap; a missing/unwritable
+file is a loud runtime error, never a silent empty result),
+`arg_count() -> whole`, `arg_at(whole) -> text` (native: real CLI args,
+`arg_at(0)` is the program name; wasm: count is 0 and `arg_at` traps).
+Out-of-bounds access in any of these is a runtime trap (see above).
+
 ## 7. Checker rule catalogue (all are compile errors)
 
 1. Unknown variable or function.
@@ -142,8 +181,10 @@ Builtins: `text_length(text) -> whole` (consumes its argument),
    function that can finish without returning (if so, every branch must return).
 9. `break`/`continue` outside a loop.
 10. Missing or duplicate `make main function`; calling `main`.
-11. Import cycle or missing import file; invalid `list of T` / `nothing`
-    where a value type is required (stage-0 limitations, reported as such).
+11. Import cycle or missing import file; invalid `list of list …` /
+    `list of nothing` types; indexing a non-list; mixing element types in a
+    list literal; `list_push` on a non-variable; printing or comparing a
+    list with operators; casting list values.
 
 Errors print as `file:line:col: error: message`, the compiler exits nonzero,
 and no output file is written.
@@ -163,10 +204,11 @@ make main function {
 
 ## 9. Stage 0 vs later stages
 
-| Feature | Stage 0 (now) | Later |
+| Feature | Stage 0/1a (now) | Later |
 |---|---|---|
 | Types whole/small/byte/fraction/truth/text/nothing | ✔ | |
-| `list of T`, indexable collections | rejected | stage 2 |
+| `list of T` (literals, indexing, push/length/get) | ✔ stage 1a | list of lists later |
+| Text byte access + file/argv host builtins | ✔ stage 1a (native IO; wasm traps) | wasm host FS |
 | Structs/records | — | stage 2+ design |
 | Imports (merge model) | ✔ | modules/namespaces stage 2 |
 | Constants: scalar literals | ✔ | text constants later |

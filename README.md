@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/Developer-lfierro743/basalt/actions/workflows/ci.yml/badge.svg)](https://github.com/Developer-lfierro743/basalt/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-![Status](https://img.shields.io/badge/status-stage%200%20%C2%B7%20early%20alpha-orange)
+![Status](https://img.shields.io/badge/status-stage%201a%20%C2%B7%20early%20alpha-orange)
 ![Source files](https://img.shields.io/badge/source-.bsl-blue)
 
 </div>
@@ -122,10 +122,16 @@ make main function {
 | Imports | `import "path.bsl"` (relative to the importing file) |
 
 **Types:** `whole` (i64) · `small` (i32) · `byte` (u8) · `fraction` (f64) ·
-`truth` (bool) · `text` (owned string) · `nothing` (void).
+`truth` (bool) · `text` (owned string) · `nothing` (void) ·
+`list of T` (owned list; literals `[1, 2, 3]`, indexing `xs[i]`, index
+assignment `xs[i] = v`).
 
 **Builtins:** `text_length(text) -> whole`, `whole_to_text(whole) -> text`,
 `fraction_to_text(fraction) -> text`. `+` on `text` concatenates.
+Lists: `list_length(xs)`, `list_get(xs, i)`, `list_push(xs, v)` (append in
+place). Stage-1a text/host: `byte_at`, `text_of_byte`, `text_slice`,
+`read_file`, `write_file` (native; trap in wasm), `arg_count`, `arg_at`.
+`print` accepts any scalar or `text` (not lists).
 
 The full grammar, checker rules, and error catalogue are in
 [`docs/SPEC.md`](docs/SPEC.md).
@@ -140,9 +146,9 @@ Basalt does not trust the programmer, politely:
   a builtin such as `whole_to_text`.
 - **Use-before-assign is a compile error.** A `let` without a value must be
   assigned on every path before it is read.
-- **`text` moves.** Assigning, passing, or returning a `text` value moves
-  it; using it afterwards is a compile error. `print` borrows — printing a
-  text value does not move it.
+- **Owned values move.** Assigning, passing, or returning a `text` or list
+  value moves it. Using it afterwards is a compile error.
+  `print` and list indexing borrow — they do not move.
 - **Type errors are compile errors.** `let x: whole = 1.5` fails at compile
   time (try it: `tests/bad_type.bsl`). There are no runtime type surprises.
 
@@ -175,7 +181,7 @@ the chicken-and-egg problem, and Basalt solves it head-on:
 | Stage | Goal | Status |
 |---|---|---|
 | 0 | Hand-written C bootstrap compiler (`src/basaltc.c`) emitting C11 + wasm32 | ✅ Done, verified |
-| 1 | Rewrite `basaltc` in Basalt, compiled by stage 0 | Planned |
+| 1 | Rewrite `basaltc` in Basalt (1a: lists + host IO pulled forward; 1b: the rewrite) | In progress — 1a done |
 | 2 | Self-hosted compiler (fixed-point test), lists and modules | Planned |
 | 3 | Native Wasm-GC emitter; Strata engine host ABI | Planned |
 
@@ -216,14 +222,18 @@ basalt/
 
 ## Project status and known limitations
 
-**Works today (stage 0, verified by `make test` and `make wasm`):** the
-frozen v0.1 syntax; the strict checker; the C bootstrap compiler; both
-examples running natively; seven `bad_*.bsl` programs correctly rejected;
-imports; and the Phase-A wasm32 backend.
+**Works today (stage 0 + stage 1a, verified by `make test` and `make wasm`):**
+the frozen v0.1 syntax; the strict checker; the C bootstrap compiler; both
+examples running natively; ten `bad_*.bsl` programs correctly rejected;
+runnable `good_*.bsl` programs (casts, imports, lists, host IO) matching
+expected output; imports; lists (`list of T`) with bounds-checked indexing;
+text byte access and native file/argv host builtins; and the Phase-A wasm32
+backend (lists included; file IO traps in the sandbox).
 
-**Not yet implemented:** `list of T` and structs (later stages; the compiler
-rejects them with a clear error today), modules beyond plain `import`, text
-constants, a Wasm-GC native emitter, and any Strata host-function ABI.
+**Not yet implemented:** structs (later stages; the compiler rejects them
+with a clear error today), lists of lists, modules beyond plain `import`,
+text/list constants, a Wasm-GC native emitter, and any Strata
+host-function ABI. Stage 1b — rewriting `basaltc` itself in Basalt — is next.
 
 **Known stage-0 limitations (bugs may exist beyond these):**
 
@@ -231,7 +241,8 @@ constants, a Wasm-GC native emitter, and any Strata host-function ABI.
   a compile error).
 - A `text` moved in one branch of an `if` may leak on the other branch
   (leak-safe by design; see MEMORY-MODEL R8).
-- The wasm arena is 256 KiB, never reused within a run.
+- The wasm arena is 256 KiB, never reused within a run; `read_file`/
+  `write_file`/`arg_at` trap in wasm (no host FS/argv yet).
 - This is an early alpha: expect crashes, wrong codegen edge cases, and
   breaking changes. Please report what you find.
 

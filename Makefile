@@ -24,11 +24,14 @@ emit: $(BUILD)/basaltc
 # no-op inside the instance. Runs the result under Node:
 wasm: $(BUILD)/basaltc
 	./$(BUILD)/basaltc --wasm examples/hello.bsl -o $(BUILD)/hello_wasm.c
-	clang --target=wasm32 -nostdlib -Os -msign-ext -Wl,--no-entry -Wl,--export=main -Wl,--export-memory -o $(BUILD)/hello.wasm $(BUILD)/hello_wasm.c
+	clang --target=wasm32 -nostdlib -Os -msign-ext -Wl,--no-entry -Wl,--export=__main_argc_argv -Wl,--export-memory -o $(BUILD)/hello.wasm $(BUILD)/hello_wasm.c
 	node tools/run-wasm.js $(BUILD)/hello.wasm
 	./$(BUILD)/basaltc --wasm examples/game_loop.bsl -o $(BUILD)/game_loop_wasm.c
-	clang --target=wasm32 -nostdlib -Os -msign-ext -Wl,--no-entry -Wl,--export=main -Wl,--export-memory -o $(BUILD)/game_loop.wasm $(BUILD)/game_loop_wasm.c
+	clang --target=wasm32 -nostdlib -Os -msign-ext -Wl,--no-entry -Wl,--export=__main_argc_argv -Wl,--export-memory -o $(BUILD)/game_loop.wasm $(BUILD)/game_loop_wasm.c
 	node tools/run-wasm.js $(BUILD)/game_loop.wasm
+	./$(BUILD)/basaltc --wasm tests/good_lists.bsl -o $(BUILD)/good_lists_wasm.c
+	clang --target=wasm32 -nostdlib -Os -msign-ext -Wl,--no-entry -Wl,--export=__main_argc_argv -Wl,--export-memory -o $(BUILD)/good_lists.wasm $(BUILD)/good_lists_wasm.c
+	node tools/run-wasm.js $(BUILD)/good_lists.wasm | diff - $(BUILD)/good_lists.expected && echo WASM_LISTS_OK
 
 test: $(BUILD)/basaltc
 	./$(BUILD)/basaltc examples/hello.bsl -o $(BUILD)/hello.c
@@ -51,6 +54,15 @@ test: $(BUILD)/basaltc
 	$(CC) -O2 -std=c11 -o $(BUILD)/good_import $(BUILD)/good_import.c -lm
 	./$(BUILD)/good_import > $(BUILD)/good_import.out
 	printf '25 and 42\n' | diff - $(BUILD)/good_import.out
+	./$(BUILD)/basaltc tests/good_lists.bsl -o $(BUILD)/good_lists.c
+	$(CC) -O2 -std=c11 -o $(BUILD)/good_lists $(BUILD)/good_lists.c -lm
+	./$(BUILD)/good_lists > $(BUILD)/good_lists.out
+	printf '3\n20\n95\n2\nalpha!\ngamma\n0\n10\n' | diff - $(BUILD)/good_lists.out
+	cp $(BUILD)/good_lists.out $(BUILD)/good_lists.expected
+	./$(BUILD)/basaltc tests/good_io.bsl -o $(BUILD)/good_io.c
+	$(CC) -O2 -std=c11 -o $(BUILD)/good_io $(BUILD)/good_io.c -lm
+	./$(BUILD)/good_io > $(BUILD)/good_io.out
+	printf '66\n33\nBasalt\n?\nfile-content-42\n1\n' | diff - $(BUILD)/good_io.out
 	@echo "ALL TESTS PASSED"
 
 clean:

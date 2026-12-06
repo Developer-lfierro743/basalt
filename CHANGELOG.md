@@ -11,6 +11,39 @@ breaking language changes bump the minor version until 1.0.
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-06
+
+Stage 1a: lists and host I/O pulled forward (decision: option B) so the
+compiler can be rewritten in Basalt. Stage 1b (the rewrite itself) is next.
+
+### Added
+
+- **`list of T`** for `T` in `whole/small/byte/fraction/truth/text`:
+  literals (`[1, 2, 3]`, contextual `[]`), indexing (`xs[i]`,
+  bounds-checked runtime trap), index assignment (`xs[i] = v`), and
+  builtins `list_length` (borrows), `list_get` (copy for `text`),
+  `list_push` (append in place, first arg must be a variable).
+  Lists are owned values: move on assign/pass/return, freed at scope exit.
+- **Text/host builtins** (all borrow `text` args): `byte_at`,
+  `text_of_byte`, `text_slice`, `read_file`, `write_file` (native;
+  traps in the wasm sandbox), `arg_count`, `arg_at` (native CLI args;
+  wasm: 0 / trap). Out-of-bounds/file errors are loud runtime traps.
+- Tests: `good_lists.bsl`, `good_io.bsl`, and `bad_list_move.bsl`,
+  `bad_list_mixed.bsl`, `bad_index_nonlist.bsl` (now 10 expected-failure
+  tests). `make wasm` also runs the lists test under Node.
+
+### Changed
+
+- Generated `main` is now `int main(int argc, char **argv)` and registers
+  args via `basalt_set_args`. On wasm32 clang exports this symbol as
+  `__main_argc_argv`; the Makefile and `tools/run-wasm.js` were updated
+  accordingly. Behaviour of stage-0 programs is unchanged.
+
+### Known limitations
+
+- No lists of lists, no list/text constants, no structs yet.
+- Wasm file I/O and argv trap (no host FS yet).
+
 ## [0.1.0] — 2026-12-06
 
 Stage 0: the first working Basalt compiler.

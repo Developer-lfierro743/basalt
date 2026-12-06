@@ -10,15 +10,16 @@
 //   print_bool(i32)           -> "true" if non-zero else "false", + "\n"
 //   print_str(ptr i32, len i32) -> UTF-8 bytes at ptr..ptr+len in the exported
 //                                linear memory ("memory"), written verbatim (no added newline)
-// Entrypoint: first exported function among basalt_main, main, _start; called with no
-// args. A numeric return value (e.g. from main) becomes the process exit code.
+// Entrypoint: first exported function among basalt_main, __main_argc_argv
+// (clang's wasm32 name for int main(int, char**)), main, _start; called with no
+// args (missing i32 args become 0, which the generated set_args stub ignores).
 // Phase A modules must not call print_* from a wasm start section: JS cannot reach
 // the instance (and its exported memory) until instantiation has returned.
 'use strict';
 
 const fs = require('fs');
 
-const ENTRYPOINTS = ['basalt_main', 'main', '_start'];
+const ENTRYPOINTS = ['basalt_main', '__main_argc_argv', 'main', '_start'];
 const HOST_FUNCS = ['print_i32', 'print_i64', 'print_f32', 'print_f64', 'print_bool', 'print_str'];
 
 function fail(message) {
