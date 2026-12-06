@@ -22,9 +22,6 @@
     "syntax"
   ],
   "icon": "icons/basalt-icon.png",
-  "activationEvents": [
-    "onLanguage:basalt"
-  ],
   "contributes": {
     "languages": [
       {
