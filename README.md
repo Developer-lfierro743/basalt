@@ -198,7 +198,8 @@ basalt/
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
 ├── docs/
-│   ├── SPEC.md          <- v0.1 language specification
+│   ├── FAQ.md             <- frequently asked questions
+│   ├── SPEC.md                <- v0.1 language specification
 │   ├── MEMORY-MODEL.md  <- ownership and move rules
 │   ├── ROADMAP.md       <- stages 0-4, backends, risks
 │   └── wasm-gc-plan.md  <- wasm32 Phase A (done) / Wasm-GC Phase B plan
@@ -223,6 +224,7 @@ basalt/
 
 | Document | Contents |
 |---|---|
+| [`docs/FAQ.md`](docs/FAQ.md) | Frequently asked questions, straight answers |
 | [`docs/SPEC.md`](docs/SPEC.md) | Grammar, types, checker rules, error catalogue |
 | [`docs/MEMORY-MODEL.md`](docs/MEMORY-MODEL.md) | Ownership, moves, C/wasm mappings |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Bootstrap stages, Strata integration plan |
