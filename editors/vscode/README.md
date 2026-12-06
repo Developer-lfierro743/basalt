@@ -41,11 +41,32 @@ npx --yes @vscode/vsce package   # produces basalt-lang-0.2.1.vsix
 ```
 
 Then in VS Code run **Extensions: Install from VSIX...** and pick the
-generated `.vsix`, or install from a terminal:
+generated `.vsix`, or install from a terminal (full path — `code` resolves
+relative paths against the current directory):
 
 ```sh
-code --install-extension basalt-lang-0.2.1.vsix
+code --install-extension editors/vscode/basalt-lang-0.2.1.vsix
 ```
+
+## Running VS Code inside an arm64 chroot (Android/APatch)
+
+Electron apps need three things in a root-only chroot; the script in
+`scripts/arm64-chroot-setup.sh` applies them idempotently:
+
+1. **Full `/proc`** — Android mounts `proc` with `subset=pid`, which hides
+   `/proc/version` and `/proc/cpuinfo`; Chromium reads both at startup
+   (`grep: /proc/version: No such file or directory`). The script remounts
+   a full proc (reversible with `umount /proc`).
+2. **`--no-sandbox` + separate `--user-data-dir`** — the setuid sandbox
+   cannot work as root; the script installs a `/usr/local/bin/code`
+   wrapper that always passes them (plus `--disable-gpu`, since chroots
+   have no DRM/GPU). Remove that file to go back to stock behavior.
+3. **A display for the GUI** — extension management and the CLI work
+   headless; for the window, point `DISPLAY` at Termux:X11 or an X server
+   of your choice.
+
+After running the script, plain `code .` and
+`code --install-extension basalt-lang-0.2.1.vsix` work as usual.
 
 To eyeball the grammar without packaging, open `test-sample.bsl` /
 `test-lib.bsl` from this folder in VS Code (or press `F5` on this folder for
