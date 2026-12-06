@@ -63,14 +63,31 @@ test: $(BUILD)/basaltc
 	$(CC) -O2 -std=c11 -o $(BUILD)/good_io $(BUILD)/good_io.c -lm
 	./$(BUILD)/good_io > $(BUILD)/good_io.out
 	printf '66\n33\nBasalt\n?\nfile-content-42\n1\n' | diff - $(BUILD)/good_io.out
+	./$(BUILD)/basaltc tests/good_clone.bsl -o $(BUILD)/good_clone.c
+	$(CC) -O2 -std=c11 -o $(BUILD)/good_clone $(BUILD)/good_clone.c -lm
+	./$(BUILD)/good_clone > $(BUILD)/good_clone.out
+	printf '3\n4\n30\na\nz\n' | diff - $(BUILD)/good_clone.out
+	./$(BUILD)/basaltc tests/good_cond_reassign.bsl -o $(BUILD)/good_cond_reassign.c
+	$(CC) -O2 -std=c11 -o $(BUILD)/good_cond_reassign $(BUILD)/good_cond_reassign.c -lm
+	./$(BUILD)/good_cond_reassign > $(BUILD)/good_cond_reassign.out
+	printf 'hi!\nagain\n' | diff - $(BUILD)/good_cond_reassign.out
 	@echo "--- stage 1b lexer parity (Basalt lexer vs C --tokens oracle):"
-	./$(BUILD)/basaltc src/bsl/lexer.bsl -o $(BUILD)/bsl_lexer.c
+	./$(BUILD)/basaltc src/bsl/lexer_main.bsl -o $(BUILD)/bsl_lexer.c
 	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_lexer $(BUILD)/bsl_lexer.c -lm
 	@for src in tests/lexer_src1.bsl tests/lexer_src2.bsl; do \
 		./$(BUILD)/basaltc --tokens $$src > $(BUILD)/lexer_c.out; \
 		./$(BUILD)/bsl_lexer $$src > $(BUILD)/lexer_bsl.out; \
 		diff $(BUILD)/lexer_c.out $(BUILD)/lexer_bsl.out || exit 1; \
 		echo "lexer parity OK: $$src"; \
+	done
+	@echo "--- stage 1b parser parity (Basalt parser vs C --ast oracle):"
+	./$(BUILD)/basaltc src/bsl/parser.bsl -o $(BUILD)/bsl_parser.c
+	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_parser $(BUILD)/bsl_parser.c -lm
+	@for src in tests/lexer_src1.bsl tests/lexer_src2.bsl examples/hello.bsl examples/game_loop.bsl tests/good_lists.bsl; do \
+		./$(BUILD)/basaltc --ast $$src > $(BUILD)/ast_c.out || exit 1; \
+		./$(BUILD)/bsl_parser $$src > $(BUILD)/ast_bsl.out || exit 1; \
+		diff $(BUILD)/ast_c.out $(BUILD)/ast_bsl.out || exit 1; \
+		echo "parser parity OK: $$src"; \
 	done
 	@echo "ALL TESTS PASSED"
 

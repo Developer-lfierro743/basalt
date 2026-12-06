@@ -751,19 +751,24 @@ static Type check_expr(Expr *e, int consume) {
             int is_len = !strcmp(e->text, "list_length");
             int is_get = !strcmp(e->text, "list_get");
             int is_push = !strcmp(e->text, "list_push");
-            if (is_len || is_get || is_push) {
-                int want = is_len ? 1 : 2;
+            int is_clone = !strcmp(e->text, "list_clone");
+            if (is_len || is_get || is_push || is_clone) {
+                int want = (is_len || is_clone) ? 1 : 2;
                 if (e->nargs != want)
                     diag(e->tok.file, e->tok.line, e->tok.col, "function '%s' takes %d argument(s) but got %d", e->text, want, e->nargs);
                 Type elem = mk_type(T_ERROR);
+                Type lt_all = mk_type(T_ERROR);
                 if (e->nargs >= 1) {
                     Type lt = check_expr(e->args[0], 0);
+                    lt_all = lt;
                     if (lt.kind == T_LIST) elem = mk_type(lt.elem);
                     else if (lt.kind != T_ERROR)
                         diag(e->tok.file, e->tok.line, e->tok.col, "'%s' needs a list as its first argument but got %s", e->text, type_name(lt));
                 }
                 if (is_len) {
                     r = mk_type(T_WHOLE);
+                } else if (is_clone) {
+                    r = lt_all;
                 } else if (is_get) {
                     r = elem;
                     if (e->nargs >= 2) {
@@ -1027,8 +1032,18 @@ static void check_stmt(Stmt *s) {
                     sy->init = ti && ei;
                     sy->moved = tm || em;
                 }
-            } else {
+            } else if (list_returns(s->body)) {
+                /* then-branch always returns: fallthrough keeps before-state */
                 snap_restore(&before);
+            } else {
+                /* no else: init from before; moved = may-be-moved (dead) */
+                for (int i = 0; i < before.n; i++) {
+                    Sym *sy = before.syms[i];
+                    int ti = before.init[i], tm = before.moved[i];
+                    snap_get(&then_snap, sy, &ti, &tm);
+                    sy->init = before.init[i];
+                    sy->moved = before.moved[i] || tm;
+                }
             }
             break;
         }
@@ -1052,6 +1067,12 @@ static void check_stmt(Stmt *s) {
             }
             g_syms = head0;
             snap_restore(&before);
+            /* may-be-moved inside the body = dead after the loop */
+            for (int i = 0; i < before.n; i++) {
+                int ai = before.init[i], am = before.moved[i];
+                snap_get(&after, before.syms[i], &ai, &am);
+                before.syms[i]->moved = before.moved[i] || am;
+            }
             break;
         }
         case S_RETURN: {
@@ -1111,7 +1132,8 @@ static void check_program(void) {
         if (!strcmp(f->name,"list_length") || !strcmp(f->name,"list_get") || !strcmp(f->name,"list_push")
             || !strcmp(f->name,"byte_at") || !strcmp(f->name,"text_of_byte") || !strcmp(f->name,"text_slice")
             || !strcmp(f->name,"read_file") || !strcmp(f->name,"write_file")
-            || !strcmp(f->name,"arg_count") || !strcmp(f->name,"arg_at") || !strcmp(f->name,"exit_with"))
+            || !strcmp(f->name,"arg_count") || !strcmp(f->name,"arg_at") || !strcmp(f->name,"exit_with")
+            || !strcmp(f->name,"list_clone"))
             diag(f->tok.file, f->tok.line, f->tok.col, "function name '%s' is reserved for a builtin", f->name);
         for (Func *g = f->next; g; g = g->next)
             if (!g->is_main && !strcmp(f->name, g->name))
@@ -1169,6 +1191,7 @@ static int g_cg_depth = 0, g_cg_temp = 0;
 static FILE *g_out = NULL;
 static int g_wasm = 0; /* --wasm: Phase-A wasm32 (MVP) codegen instead of hosted C */
 static int g_dump_tokens = 0; /* --tokens: print lexed tokens (stage-1b oracle) */
+static int g_dump_ast = 0; /* --ast: print parsed AST dump (stage-1b oracle) */
 static char *g_cg_mangle(const char *name) { return xasprintf("bsl_%s", name); }
 static CGSym *cg_lookup(const char *name) {
     for (CGSym *s = g_cg; s; s = s->next) if (!strcmp(s->name, name)) return s;
@@ -1287,6 +1310,11 @@ static char *gen_expr(Expr *e, int consume) {
                 char *a = gen_expr(e->args[0], 0);
                 sb_addf(&sb, "basalt_arg_at(%s)", a); break;
             }
+            if (!strcmp(e->text, "list_clone") && e->nargs >= 1) {
+                char *a = gen_expr(e->args[0], 0);
+                sb_addf(&sb, "basalt_list_%s_clone(%s)", list_elem_suffix(e->args[0]->resolved.elem), a);
+                break;
+            }
             if (!strcmp(e->text, "list_length") && e->nargs >= 1) {
                 char *a = gen_expr(e->args[0], 0);
                 sb_addf(&sb, "basalt_list_%s_length(%s)", list_elem_suffix(e->args[0]->resolved.elem), a);
@@ -1318,7 +1346,7 @@ static char *gen_expr(Expr *e, int consume) {
                 Type pt = mk_type(T_ERROR);
                 if (bi >= 0) pt = mk_type(BUILTINS[bi].param);
                 else if (fn && i < fn->nparams) pt = fn->params[i].type;
-                char *a = gen_expr(e->args[i], type_owned_kind(pt.kind));
+                char *a = gen_expr(e->args[i], (bi == 0) ? 0 : type_owned_kind(pt.kind)); /* text_length borrows */
                 if (i) sb_add(&sb, ", ");
                 sb_add(&sb, a);
             }
@@ -1423,6 +1451,13 @@ static void emit_list_runtime(int wasm) {
         fprintf(g_out, "xs->data[i] = v; }\n");
         /* length + free */
         fprintf(g_out, "int64_t basalt_list_%s_length(BasaltList%s xs) { return (int64_t)xs.len; }\n", sfx, cap);
+        /* clone (deep for text elements) */
+        fprintf(g_out, "BasaltList%s basalt_list_%s_clone(BasaltList%s xs) { BasaltList%s r; r.len = xs.len; r.cap = xs.len; if (xs.len == 0) { r.data = NULL; return r; } ", cap, sfx, cap, cap);
+        if (wasm) fprintf(g_out, "r.data = basalt_wasm_alloc(xs.len * sizeof(%s)); ", ct);
+        else fprintf(g_out, "r.data = malloc(xs.len * sizeof(%s)); if (!r.data) exit(1); ", ct);
+        if (is_text) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) r.data[i] = basalt_text_dup_of(xs.data[i]); ");
+        else fprintf(g_out, "memcpy(r.data, xs.data, xs.len * sizeof(%s)); ", ct);
+        fprintf(g_out, "return r; }\n");
         fprintf(g_out, "void basalt_list_%s_free(BasaltList%s xs) { ", sfx, cap);
         if (is_text) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) free(xs.data[i].data); ");
         fprintf(g_out, "free(xs.data); }\n");
@@ -1602,8 +1637,15 @@ static void gen_stmt(Stmt *s) {
                     sy->moved = tm || em;
                 }
                 cg_indent(g_ind); fprintf(g_out, "}\n");
-            } else {
+            } else if (list_returns(s->body)) {
                 cg_snap_restore(&before);
+                cg_indent(g_ind); fprintf(g_out, "}\n");
+            } else {
+                for (int i = 0; i < before.n; i++) {
+                    CGSym *sy = before.syms[i]; int tm = before.moved[i];
+                    for (int j = 0; j < then_snap.n; j++) if (then_snap.syms[j] == sy) tm = then_snap.moved[j];
+                    sy->moved = before.moved[i] || tm;
+                }
                 cg_indent(g_ind); fprintf(g_out, "}\n");
             }
             break;
@@ -1613,7 +1655,13 @@ static void gen_stmt(Stmt *s) {
             cg_indent(g_ind); fprintf(g_out, "while (%s) {\n", cond);
             CGSnap before = cg_snap(); CGSym *head0 = g_cg;
             g_ind++; gen_block_contents(s->body); g_ind--;
+            CGSnap after_snap = cg_snap();
             g_cg = head0; cg_snap_restore(&before);
+            for (int i = 0; i < before.n; i++) {
+                CGSym *sy = before.syms[i]; int am = before.moved[i];
+                for (int j = 0; j < after_snap.n; j++) if (after_snap.syms[j] == sy) am = after_snap.moved[j];
+                sy->moved = before.moved[i] || am;
+            }
             cg_indent(g_ind); fprintf(g_out, "}\n");
             break;
         }
@@ -1736,6 +1784,146 @@ static void emit_program(const char *outpath) {
     fclose(g_out);
 }
 
+/* ---------- AST dump (--ast oracle for stage-1b parser parity) ---------- */
+static void dump_type_str(Type t, char *buf, size_t n) {
+    if (t.kind == T_LIST) snprintf(buf, n, "list of %s", type_name(mk_type(t.elem)));
+    else snprintf(buf, n, "%s", type_name(t));
+}
+static void dump_indent(int ind) { for (int i = 0; i < ind; i++) putchar(' '); }
+static void dump_escaped_text(const char *s) {
+    putchar('"');
+    for (const char *p = s; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '"') fputs("\\\"", stdout);
+        else if (c == '\\') fputs("\\\\", stdout);
+        else if (c == '\n') fputs("\\n", stdout);
+        else if (c == '\t') fputs("\\t", stdout);
+        else if (c == '\r') fputs("\\r", stdout);
+        else if (c < 32 || c > 126) printf("\\x%02x", c);
+        else putchar(c);
+    }
+    putchar('"');
+}
+static void dump_expr(Expr *e) {
+    if (!e) { printf("0"); return; }
+    char tb[64];
+    switch (e->kind) {
+        case E_WHOLE_LIT: printf("%s", e->tok.text); break;
+        case E_FRACTION_LIT: printf("%s", e->tok.text); break;
+        case E_TEXT_LIT: dump_escaped_text(e->text); break;
+        case E_TRUTH_LIT: printf("%s", e->bval ? "true" : "false"); break;
+        case E_VAR: printf("%s", e->text); break;
+        case E_CALL:
+            printf("%s(", e->text);
+            for (int i = 0; i < e->nargs; i++) { if (i) printf(", "); dump_expr(e->args[i]); }
+            printf(")");
+            break;
+        case E_UNOP:
+            if (e->op == OP_NOT) printf("(not ");
+            else printf("(-");
+            dump_expr(e->left);
+            printf(")");
+            break;
+        case E_CAST:
+            printf("(");
+            dump_expr(e->left);
+            dump_type_str(e->cast_type, tb, sizeof tb);
+            printf(" as %s)", tb);
+            break;
+        case E_BINOP:
+            printf("(");
+            dump_expr(e->left);
+            printf(" %s ", e->tok.text);
+            dump_expr(e->right);
+            printf(")");
+            break;
+        case E_LIST_LIT:
+            printf("[");
+            for (int i = 0; i < e->nargs; i++) { if (i) printf(", "); dump_expr(e->args[i]); }
+            printf("]");
+            break;
+        case E_INDEX:
+            dump_expr(e->left);
+            printf("[");
+            dump_expr(e->right);
+            printf("]");
+            break;
+    }
+}
+static void dump_stmt(Stmt *s, int ind);
+static void dump_block(Stmt *list, int ind) {
+    for (Stmt *s = list; s; s = s->next) dump_stmt(s, ind);
+}
+static void dump_stmt(Stmt *s, int ind) {
+    char tb[64];
+    dump_indent(ind);
+    switch (s->kind) {
+        case S_LET:
+            printf("LET %s:", s->name);
+            dump_type_str(s->type, tb, sizeof tb); printf("%s", tb);
+            if (s->expr) { printf(" = "); dump_expr(s->expr); }
+            printf("\n");
+            break;
+        case S_ASSIGN:
+            printf("ASSIGN %s = ", s->name); dump_expr(s->expr); printf("\n");
+            break;
+        case S_INDEX_ASSIGN:
+            printf("INDEX_ASSIGN %s[", s->name); dump_expr(s->expr);
+            printf("] = "); dump_expr(s->expr2); printf("\n");
+            break;
+        case S_IF:
+            printf("IF "); dump_expr(s->expr); printf("\n");
+            dump_block(s->body, ind + 2);
+            if (s->else_body) {
+                dump_indent(ind); printf("ELSE\n");
+                dump_block(s->else_body, ind + 2);
+            }
+            break;
+        case S_WHILE:
+            printf("WHILE "); dump_expr(s->expr); printf("\n");
+            dump_block(s->body, ind + 2);
+            break;
+        case S_RETURN:
+            printf("RETURN");
+            if (s->expr) { printf(" "); dump_expr(s->expr); }
+            printf("\n");
+            break;
+        case S_PRINT:
+            printf("PRINT "); dump_expr(s->expr); printf("\n");
+            break;
+        case S_BREAK: printf("BREAK\n"); break;
+        case S_CONTINUE: printf("CONTINUE\n"); break;
+        case S_EXPR:
+            printf("EXPR "); dump_expr(s->expr); printf("\n");
+            break;
+    }
+}
+static void dump_program_ast(void) {
+    char tb[64];
+    printf("PROGRAM\n");
+    for (Const *c = g_consts; c; c = c->next) {
+        printf("CONST %s ", c->name);
+        dump_type_str(c->type, tb, sizeof tb); printf("%s ", tb);
+        dump_expr(c->value);
+        printf("\n");
+    }
+    for (Func *f = g_funcs; f; f = f->next) {
+        if (f->is_main) {
+            printf("MAIN\n");
+        } else {
+            printf("FUNC %s (", f->name);
+            for (int i = 0; i < f->nparams; i++) {
+                if (i) printf(", ");
+                dump_type_str(f->params[i].type, tb, sizeof tb);
+                printf("%s:%s", f->params[i].name, tb);
+            }
+            dump_type_str(f->ret, tb, sizeof tb);
+            printf(") -> %s\n", tb);
+        }
+        dump_block(f->body, 0);
+    }
+}
+
 static void usage(const char *argv0) {
     fprintf(stderr,
         "basaltc - stage-0 Basalt bootstrap compiler (.bsl -> C11)\n"
@@ -1743,8 +1931,9 @@ static void usage(const char *argv0) {
         "       %s <file.bsl>            (writes <name>.c next to the source)\n"
         "       %s --wasm <file.bsl> -o <output.c>  (no-libc C for clang wasm32)\n"
         "       %s --tokens <file.bsl>     (print tokens as kind|line|col|lexeme)\n"
+        "       %s --ast <file.bsl>        (print parsed AST dump, parity oracle)\n"
         "then build the C with any C11 compiler, e.g.: cc -O2 -std=c11 out.c -o prog\n",
-        argv0, argv0, argv0, argv0);
+        argv0, argv0, argv0, argv0, argv0);
 }
 int main(int argc, char **argv) {
     const char *input = NULL, *output = NULL;
@@ -1753,6 +1942,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { usage(argv[0]); return 0; }
         else if (!strcmp(argv[i], "--wasm")) g_wasm = 1;
         else if (!strcmp(argv[i], "--tokens")) g_dump_tokens = 1;
+        else if (!strcmp(argv[i], "--ast")) g_dump_ast = 1;
         else if (!input) input = argv[i];
         else { fprintf(stderr, "basaltc: unexpected argument '%s'\n", argv[i]); usage(argv[0]); return 2; }
     }
@@ -1772,6 +1962,11 @@ int main(int argc, char **argv) {
         return g_errors ? 1 : 0;
     }
     parse_program_file(input, input, 1, 1);
+    if (g_dump_ast) {
+        if (g_errors) return 1;
+        dump_program_ast();
+        return 0;
+    }
     if (!g_errors) check_program();
     if (g_errors) {
         fprintf(stderr, "basaltc: %d error(s); no output written\n", g_errors);

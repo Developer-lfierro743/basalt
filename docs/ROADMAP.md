@@ -57,7 +57,9 @@ A language cannot compile itself before it exists. Basalt's answer:
   `arg_at` (native; wasm traps for FS/argv). **Stage 1b slice 1 (done):**
   the lexer rewritten in Basalt (`src/bsl/lexer.bsl`) — token streams
   byte-identical to the C lexer, parity-diffed in `make test` against the
-  C compiler's `--tokens` oracle. Remaining slices: parser, checker,
+  C compiler's `--tokens` oracle. **Stage 1b slice 2 (done):** the
+  recursive-descent parser in Basalt (`src/bsl/parser.bsl`) — AST dumps
+  byte-identical to the C `--ast` oracle. Remaining slices: checker,
   codegen, then the fixed-point test.
 - **Entry:** stage-0 exit met; stage-0 compiler trusted as the reference.
 - **Exit:** the Basalt-written compiler passes the same test suite as

@@ -11,6 +11,33 @@ breaking language changes bump the minor version until 1.0.
 
 ## [Unreleased]
 
+### Stage 1b, slice 2 — the parser, written in Basalt
+
+- Added `src/bsl/parser.bsl`: recursive-descent parser in Basalt
+  (imports the lexer library; state-list convention documented in the
+  file header) printing an AST dump byte-identical to the C compiler's
+  `--ast` oracle. `make test` parity-diffs it on lexer_src1/2, both
+  examples, and good_lists; also verified on lexer.bsl itself.
+  Limitations: `import` is rejected in this slice; diagnostics go to
+  stdout with exit status 1 (harness checks exit codes for bad input).
+- Added `list_clone(xs)` builtin (borrow → deep copy; text elements
+  duplicated) to the C bootstrap, plus `tests/good_clone.bsl`.
+- `src/bsl/lexer.bsl` is now a library (its `main` moved to
+  `src/bsl/lexer_main.bsl`) so other stage-1b files can import it.
+
+### Fixed
+
+- **Conditional-move soundness (checker + codegen):** a value moved in
+  only one branch of an `if` without `else`, or inside a `while` body,
+  was previously restored to its pre-branch state afterwards, allowing
+  use-after-move and double-free at block exit on the taken path
+  (found by the Basalt parser double-freeing at runtime). Merged state
+  is now may-be-moved = dead (reassign before use), except a
+  then-branch that always returns. Regression tests:
+  `tests/bad_cond_move.bsl`, `tests/good_cond_reassign.bsl`.
+- Codegen `text_length` now borrows in generated code too (matching the
+  checker), instead of marking the argument consumed there.
+
 ### Stage 1b, slice 1 — the lexer, written in Basalt
 
 - Added `src/bsl/lexer.bsl`: the Basalt lexer implemented in Basalt

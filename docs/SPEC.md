@@ -140,6 +140,8 @@ xs[0] = 5                              // index assignment
   returns a *copy* of the element (the list keeps its original).
 - `list_push(xs, v)` appends in place; its first argument must be a list
   variable. A `text` value argument is moved into the list.
+- `list_clone(xs)` borrows and returns a deep copy (text elements are
+  duplicated).
 - Lists are owned values like `text`: assignment/pass/return moves them,
   scope exit frees the buffer and (for `list of text`) every element.
 - There are no list operators: `==`, ordering, and arithmetic on lists are
@@ -172,9 +174,12 @@ Out-of-bounds access in any of these is a runtime trap (see above).
    counts as assigned only if assigned before the `if` or in both branches.
    After a `while`, assignments inside the body do not count (the loop may
    run zero times).
-5. Use after move of a `text` value (see `MEMORY-MODEL.md`), including the
-   loop rule: a `text` variable alive at loop entry, moved inside the body,
-   and not reassigned by the end of the iteration is an error.
+5. Use after move of a `text`/list value (see `MEMORY-MODEL.md`), including
+   the loop rule: a value alive at loop entry, moved inside the body, and
+   not reassigned by the end of the iteration is an error. A value moved in
+   only one branch of an `if` (or inside a `while` body) is *may-be-moved*
+   afterwards and therefore dead — reassign before use. (Exception: a
+   then-branch that always returns leaves the pre-`if` state intact.)
 6. Wrong argument count or argument types.
 7. Non-`truth` condition in `if`/`while`; non-`truth` operands for `and/or/not`.
 8. `return` with a value in a `nothing` function; bare `return` in a

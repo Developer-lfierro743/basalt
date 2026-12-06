@@ -38,10 +38,17 @@ here is implemented in `src/basaltc.c`; future-stage items are labelled.
   inside the body must be reassigned before the iteration ends; otherwise
   the next iteration would move a dead value — compile error. (Reassigning
   inside the body is fine: each iteration then owns a fresh buffer.)
-- **R8 — Branches are conservative.** If a `text` is moved in *either* branch
-  of an `if/else`, it is dead after the `if` (use it only after reassigning).
-  The C backend may leak on the branch that did not move — a leak is always
-  preferable to a double-free, and stage-0 accepts the trade-off.
+- **R8 — Branches and loops are conservative.** If a value is moved in *any*
+  branch of an `if`/`else`, in only one branch of an `if` without `else`, or
+  anywhere inside a `while` body, it is dead (may-be-moved) afterwards on
+  all paths — reassign it before use. The one exception is a then-branch
+  that always returns, which leaves the pre-`if` state intact. The C
+  backend may leak on paths where the value was not actually moved — a
+  leak is always preferable to a double-free, and stage 0/1 accepts the
+  trade-off. (This rule was tightened after a real double-free bug: a
+  conditional move previously restored the pre-branch state, so the
+  block-exit free ran on a buffer the taken branch had already freed.
+  Regression tests: `tests/bad_cond_move.bsl`, `tests/good_cond_reassign.bsl`.)
 
 ## Examples
 

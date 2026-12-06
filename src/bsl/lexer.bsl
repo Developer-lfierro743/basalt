@@ -291,17 +291,6 @@ make function tokenize(src: text) -> list of text {
     return toks
 }
 
-make main function {
-    if arg_count() != 2 {
-        print "usage: bsl_lexer <file.bsl>"
-        exit_with(2)
-    }
-    let path: text = arg_at(1)
-    let src: text = read_file(path)
-    let toks: list of text = tokenize(src)
-    let i: whole = 0
-    while i < list_length(toks) {
-        print toks[i]
-        i = i + 1
-    }
-}
+// NOTE: no main function here by design — this file is the lexer library
+// imported by lexer_main.bsl (tool driver) and by parser.bsl (stage 1b
+// slice 2). A program gets exactly one main; importers provide it.
