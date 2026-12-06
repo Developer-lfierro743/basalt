@@ -351,6 +351,12 @@ make function truncate_syms(st: list of text, keep_below: whole) -> list of text
         list_push(out, st[15 + ns + nf + m])
         m = m + 1
     }
+    let tail_start: whole = 15 + ns + nf + nl
+    let tk: whole = tail_start
+    while tk < list_length(st) {
+        list_push(out, st[tk])
+        tk = tk + 1
+    }
     out[5] = whole_to_text(kept)
     return out
 }
@@ -388,6 +394,21 @@ make function snap_at(st: list of text, snap: text, idx: whole) -> list of text 
         i = i + 1
     }
     st[1] = text_slice(snap, start, text_length(snap) - start)
+    return st
+}
+
+make function snap_restore(st: list of text, snap: text) -> list of text {
+    let ns: whole = parse_int(st[5])
+    let i: whole = 0
+    while i < ns {
+        st = snap_at(st, text_slice(snap, 0, text_length(snap)), i)
+        let pair: text = st[1]
+        let pinit: text = field_n(text_slice(pair, 0, text_length(pair)), 0)
+        let pmoved: text = field_n(text_slice(pair, 0, text_length(pair)), 1)
+        st = sym_set(st, i, 2, pinit)
+        st = sym_set(st, i, 3, pmoved)
+        i = i + 1
+    }
     return st
 }
 
@@ -1321,31 +1342,32 @@ make function check_stmt(st: list of text, ind: whole) -> list of text {
             let nline: text = st[1]
             if leading_spaces(text_slice(nline, 0, text_length(nline))) == ind {
                 let ncore: text = text_slice(core_line(text_slice(nline, 0, text_length(nline))), ind, text_length(core_line(text_slice(nline, 0, text_length(nline)))) - ind)
-                if ncore == "ELSE" {
+                if ncore == "ELSEIF" {
                     has_else = 1
                     st[0] = whole_to_text(cnow + 1)
+                    st = snap_restore(st, text_slice(before_s, 0, text_length(before_s)))
                     let sd3: whole = parse_int(st[4])
                     st[4] = whole_to_text(sd3 + 1)
-                    let cn2: whole = parse_int(st[0])
-                    st = line_at(st, cn2)
-                    let eline2: text = st[1]
-                    let ecore: text = ""
-                    if leading_spaces(text_slice(eline2, 0, text_length(eline2))) == ind + 2 {
-                        ecore = text_slice(core_line(text_slice(eline2, 0, text_length(eline2))), ind + 2, text_length(core_line(text_slice(eline2, 0, text_length(eline2)))) - (ind + 2))
-                    }
-                    if first_word(text_slice(ecore, 0, text_length(ecore))) == "IF" {
-                        st = check_stmt(st, ind + 2)
-                        if st[1] == "1" {
-                            else_ret = 1
-                        }
-                    } else {
-                        st = check_block(st, ind + 2)
-                        if st[1] == "1" {
-                            else_ret = 1
-                        }
+                    st = check_stmt(st, ind + 2)
+                    if st[1] == "1" {
+                        else_ret = 1
                     }
                     let sd4: whole = parse_int(st[4])
                     st[4] = whole_to_text(sd4 - 1)
+                    st = snap_take(st)
+                    else_s = st[14]
+                } else if ncore == "ELSE" {
+                    has_else = 1
+                    st[0] = whole_to_text(cnow + 1)
+                    st = snap_restore(st, text_slice(before_s, 0, text_length(before_s)))
+                    let sd3b: whole = parse_int(st[4])
+                    st[4] = whole_to_text(sd3b + 1)
+                    st = check_block(st, ind + 2)
+                    if st[1] == "1" {
+                        else_ret = 1
+                    }
+                    let sd4b: whole = parse_int(st[4])
+                    st[4] = whole_to_text(sd4b - 1)
                     st = snap_take(st)
                     else_s = st[14]
                 }
@@ -1686,25 +1708,7 @@ make function check_program(st: list of text) -> list of text {
     return st
 }
 
-make main function {
-    if arg_count() != 2 {
-        print "usage: bsl_checker <file.bsl>"
-        exit_with(2)
-    }
-    let path: text = arg_at(1)
-    let src: text = read_file(path)
-    let toks: list of text = expand_imports(tokenize(src), dir_of(path), 0)
-    let pst: list of text = []
-    list_push(pst, "0")
-    list_push(pst, "")
-    let i: whole = 0
-    while i < list_length(toks) {
-        list_push(pst, toks[i])
-        i = i + 1
-    }
-    pst = parse_program(pst)
-    let dump: text = pst[1]
-
+make function split_lines(dump: text) -> list of text {
     let lines: list of text = []
     let start: whole = 0
     let j: whole = 0
@@ -1718,7 +1722,10 @@ make main function {
     if start < text_length(dump) {
         list_push(lines, text_slice(dump, start, text_length(dump) - start))
     }
+    return lines
+}
 
+make function new_checker_state(lines: list of text) -> list of text {
     let st: list of text = []
     list_push(st, "1")
     list_push(st, "0")
@@ -1740,7 +1747,10 @@ make main function {
         list_push(st, lines[li])
         li = li + 1
     }
-
-    st = check_program(st)
-    print "OK"
+    return st
 }
+
+// NOTE: no main function here by design — this file is the checker
+// library imported by checker_main.bsl (tool driver) and codegen.bsl
+// (stage 1b slice 4). A program gets exactly one main.
+

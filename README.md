@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/Developer-lfierro743/basalt/actions/workflows/ci.yml/badge.svg)](https://github.com/Developer-lfierro743/basalt/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-![Status](https://img.shields.io/badge/status-stage%201b%20%C2%B7%20early%20alpha-orange)
+![Status](https://img.shields.io/badge/status-stage%202%20%C2%B7%20early%20alpha-orange)
 ![Source files](https://img.shields.io/badge/source-.bsl-blue)
 
 </div>
@@ -181,8 +181,8 @@ the chicken-and-egg problem, and Basalt solves it head-on:
 | Stage | Goal | Status |
 |---|---|---|
 | 0 | Hand-written C bootstrap compiler (`src/basaltc.c`) emitting C11 + wasm32 | ✅ Done, verified |
-| 1 | Rewrite `basaltc` in Basalt (1a: lists + host IO ✅ · 1b: lexer ✅ parser ✅ checker ✅, codegen next) | In progress |
-| 2 | Self-hosted compiler (fixed-point test), lists and modules | Planned |
+| 1 | Rewrite `basaltc` in Basalt (1a: lists + host IO ✅ · 1b: lexer ✅ parser ✅ checker ✅ codegen ✅) | ✅ Done — fixed-point verified |
+| 2 | Self-hosted compiler is home base; lists of lists, structs, modules | Next |
 | 3 | Native Wasm-GC emitter; Strata engine host ABI | Planned |
 
 Details, entry/exit criteria, risks, and open questions:
@@ -213,7 +213,10 @@ basalt/
         ├── lexer_main.bsl <- lexer command-line driver
         ├── parser.bsl   <- stage-1b slice 2: parser library (in Basalt)
         ├── parser_main.bsl <- parser command-line driver
-        └── checker.bsl  <- stage-1b slice 3: checker (in Basalt)
+        ├── checker.bsl  <- stage-1b slice 3: checker library (in Basalt)
+        ├── checker_main.bsl <- checker command-line driver
+        ├── codegen.bsl  <- stage-1b slice 4: codegen library (in Basalt)
+        └── codegen_main.bsl <- full Basalt compiler driver (lex→parse→check→emit)
 ```
 
 ## Documentation

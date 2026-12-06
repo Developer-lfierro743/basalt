@@ -62,8 +62,12 @@ A language cannot compile itself before it exists. Basalt's answer:
   byte-identical to the C `--ast` oracle. **Stage 1b slice 3 (done):**
   the checker in Basalt (`src/bsl/checker.bsl`) — verdicts (OK /
   ERROR line + exit status) byte-identical to the C `--check` oracle
-  over the full good/bad/example suite. Remaining slice: codegen,
-  then the fixed-point test.
+  over the full good/bad/example suite. **Stage 1b slice 4 (done):**
+  codegen in Basalt (`src/bsl/codegen.bsl`) — generated programs
+  behaviour-identical to the C compiler's, native and wasm32.
+  **Stage 1 exit met:** the self-compile fixed-point test passes in
+  `make test` (gen2 compiles the compiler sources; gen3 behaviour
+  diffs clean). Stage 2 (lists of lists, structs, modules) is next.
 - **Entry:** stage-0 exit met; stage-0 compiler trusted as the reference.
 - **Exit:** the Basalt-written compiler passes the same test suite as
   stage 0 (examples run identically, expected-failure tests still fail),

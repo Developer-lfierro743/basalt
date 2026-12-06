@@ -32,6 +32,11 @@ wasm: $(BUILD)/basaltc
 	./$(BUILD)/basaltc --wasm tests/good_lists.bsl -o $(BUILD)/good_lists_wasm.c
 	clang --target=wasm32 -nostdlib -Os -msign-ext -Wl,--no-entry -Wl,--export=__main_argc_argv -Wl,--export-memory -o $(BUILD)/good_lists.wasm $(BUILD)/good_lists_wasm.c
 	node tools/run-wasm.js $(BUILD)/good_lists.wasm | diff - $(BUILD)/good_lists.expected && echo WASM_LISTS_OK
+	./$(BUILD)/basaltc src/bsl/codegen_main.bsl -o $(BUILD)/bsl_codegen.c
+	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_codegen $(BUILD)/bsl_codegen.c -lm
+	./$(BUILD)/bsl_codegen --wasm tests/good_lists.bsl -o $(BUILD)/good_lists_bsl_wasm.c
+	clang --target=wasm32 -nostdlib -Os -msign-ext -Wl,--no-entry -Wl,--export=__main_argc_argv -Wl,--export-memory -o $(BUILD)/good_lists_bsl.wasm $(BUILD)/good_lists_bsl_wasm.c
+	node tools/run-wasm.js $(BUILD)/good_lists_bsl.wasm | diff - $(BUILD)/good_lists.expected && echo WASM_CODEGEN_LISTS_OK
 
 test: $(BUILD)/basaltc
 	./$(BUILD)/basaltc examples/hello.bsl -o $(BUILD)/hello.c
@@ -90,7 +95,7 @@ test: $(BUILD)/basaltc
 		echo "parser parity OK: $$src"; \
 	done
 	@echo "--- stage 1b checker parity (Basalt checker vs C --check oracle):"
-	./$(BUILD)/basaltc src/bsl/checker.bsl -o $(BUILD)/bsl_checker.c
+	./$(BUILD)/basaltc src/bsl/checker_main.bsl -o $(BUILD)/bsl_checker.c
 	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_checker $(BUILD)/bsl_checker.c -lm
 	@for src in examples/hello.bsl examples/game_loop.bsl tests/good_casts.bsl tests/good_import.bsl tests/good_lists.bsl tests/good_io.bsl tests/good_clone.bsl tests/good_cond_reassign.bsl tests/lexer_src1.bsl tests/lexer_src2.bsl; do \
 		./$(BUILD)/basaltc --check $$src > $(BUILD)/chk_c.out 2>/dev/null; ce=$$?; \
@@ -106,6 +111,33 @@ test: $(BUILD)/basaltc
 		diff $(BUILD)/chk_c.out $(BUILD)/chk_bsl.out || exit 1; \
 		if [ $$ce -eq 0 ] || [ $$be -eq 0 ]; then echo "expected rejection: $$src"; exit 1; fi; \
 		echo "check parity OK: $$src"; \
+	done
+	@echo "--- stage 1b codegen parity (Basalt codegen vs C compiler, behaviour):"
+	./$(BUILD)/basaltc src/bsl/codegen_main.bsl -o $(BUILD)/bsl_codegen.c
+	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_codegen $(BUILD)/bsl_codegen.c -lm
+	@for src in examples/hello.bsl examples/game_loop.bsl tests/good_casts.bsl tests/good_lists.bsl tests/good_io.bsl tests/good_clone.bsl tests/good_cond_reassign.bsl tests/good_import.bsl tests/lexer_src1.bsl tests/lexer_src2.bsl; do \
+		./$(BUILD)/basaltc $$src -o $(BUILD)/cg_c.c && $(CC) -O2 -std=c11 -o $(BUILD)/cg_c $(BUILD)/cg_c.c -lm && ./$(BUILD)/cg_c > $(BUILD)/cg_c.out; ce=$$?; \
+		./$(BUILD)/bsl_codegen $$src -o $(BUILD)/cg_bsl.c || exit 1; \
+		$(CC) -O2 -std=c11 -o $(BUILD)/cg_bsl $(BUILD)/cg_bsl.c -lm || exit 1; \
+		./$(BUILD)/cg_bsl > $(BUILD)/cg_bsl.out; be=$$?; \
+		diff $(BUILD)/cg_c.out $(BUILD)/cg_bsl.out || exit 1; \
+		if [ $$ce -ne 0 ] || [ $$be -ne 0 ]; then echo "codegen run mismatch: $$src ce=$$ce be=$$be"; exit 1; fi; \
+		echo "codegen parity OK: $$src"; \
+	done
+	@echo "--- stage 1b fixed-point: the Basalt compiler compiles itself"
+	./$(BUILD)/bsl_codegen src/bsl/codegen_main.bsl -o $(BUILD)/bsl_codegen2.c || exit 1
+	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_codegen2 $(BUILD)/bsl_codegen2.c -lm || exit 1
+	./$(BUILD)/bsl_codegen2 src/bsl/codegen_main.bsl -o $(BUILD)/bsl_codegen3.c || exit 1
+	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_codegen3 $(BUILD)/bsl_codegen3.c -lm || exit 1
+	@for src in examples/hello.bsl examples/game_loop.bsl tests/good_lists.bsl tests/good_import.bsl; do \
+		./$(BUILD)/bsl_codegen2 $$src -o $(BUILD)/fp2.c || exit 1; \
+		$(CC) -O2 -std=c11 -o $(BUILD)/fp2_prog $(BUILD)/fp2.c -lm || exit 1; \
+		./$(BUILD)/fp2_prog > $(BUILD)/fp2.out; \
+		./$(BUILD)/bsl_codegen3 $$src -o $(BUILD)/fp3.c || exit 1; \
+		$(CC) -O2 -std=c11 -o $(BUILD)/fp3_prog $(BUILD)/fp3.c -lm || exit 1; \
+		./$(BUILD)/fp3_prog > $(BUILD)/fp3.out; \
+		diff $(BUILD)/fp2.out $(BUILD)/fp3.out || exit 1; \
+		echo "fixed-point OK: $$src"; \
 	done
 	@echo "ALL TESTS PASSED"
 

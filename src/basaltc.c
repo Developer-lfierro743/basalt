@@ -48,7 +48,16 @@ static void sb_addn(StrBuf *s, const char *t, size_t n) {
 }
 static void sb_add(StrBuf *s, const char *t) { sb_addn(s, t, strlen(t)); }
 static void sb_addf(StrBuf *s, const char *fmt, ...) {
-    char tmp[1024]; va_list ap; va_start(ap, fmt); vsnprintf(tmp, sizeof tmp, fmt, ap); va_end(ap); sb_add(s, tmp);
+    va_list ap; va_start(ap, fmt);
+    va_list ap2; va_copy(ap2, ap);
+    int need = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    if (need < 0) { va_end(ap2); return; }
+    char *tmp = xmalloc((size_t)need + 1);
+    vsnprintf(tmp, (size_t)need + 1, fmt, ap2);
+    va_end(ap2);
+    sb_add(s, tmp);
+    free(tmp);
 }
 
 /* ---------- diagnostics ---------- */
@@ -227,6 +236,7 @@ typedef struct Stmt {
     Expr *expr2;                     /* index-assign: index expr (value is in expr2) */
     struct Stmt *body;               /* block, or if/while body */
     struct Stmt *else_body;
+    int else_is_if;                    /* 1 when else_body came from `else if` */
     struct Stmt *next;
 } Stmt;
 typedef struct { char *name; Type type; Token tok; } Param;
@@ -407,6 +417,7 @@ static Stmt *parse_stmt(Parser *p) {
                 if (p_peek(p)->kind == TK_IF) {
                     Stmt *inner = parse_stmt(p);
                     s->else_body = inner; /* single-stmt chain */
+                    s->else_is_if = 1;
                 } else s->else_body = parse_block(p);
             }
             break;
@@ -1878,7 +1889,7 @@ static void dump_stmt(Stmt *s, int ind) {
             printf("IF "); dump_expr(s->expr); printf(" @%d:%d\n", s->tok.line, s->tok.col);
             dump_block(s->body, ind + 2);
             if (s->else_body) {
-                dump_indent(ind); printf("ELSE\n");
+                dump_indent(ind); printf(s->else_is_if ? "ELSEIF\n" : "ELSE\n");
                 dump_block(s->else_body, ind + 2);
             }
             break;

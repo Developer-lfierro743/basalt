@@ -475,13 +475,14 @@ make function parse_stmt(st: list of text, ind: whole) -> list of text {
         let pe: whole = parse_int(st[0])
         if tok_kind(st[pe + 2]) == 11 {
             st = adv(st)
-            result = result + "\n" + indent_str(ind) + "ELSE"
             let pf: whole = parse_int(st[0])
             if tok_kind(st[pf + 2]) == 10 {
+                result = result + "\n" + indent_str(ind) + "ELSEIF"
                 st = parse_stmt(st, ind + 2)
                 let elseif: text = st[1]
                 result = result + "\n" + elseif
             } else {
+                result = result + "\n" + indent_str(ind) + "ELSE"
                 st = parse_block(st, ind + 2)
                 let eblock: text = st[1]
                 if eblock != "" {

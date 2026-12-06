@@ -11,6 +11,35 @@ breaking language changes bump the minor version until 1.0.
 
 ## [Unreleased]
 
+### Stage 1b, slice 4 — codegen in Basalt + FIXED-POINT REACHED 🎉
+
+- Added `src/bsl/codegen.bsl` (+ `codegen_main.bsl` driver): the full
+  C11/wasm32 code generator in Basalt over the checked dump (runtime
+  text, per-type list helpers, free insertion with moved-tracking —
+  reusing the checker state machinery). Behaviour parity with the C
+  compiler is diffed in `make test`; `--wasm` output verified under
+  Node (`make wasm`).
+- **Fixed-point achieved:** the Basalt compiler (lexer+parser+checker+
+  codegen pipeline in `src/bsl/`) compiled by the C bootstrap produces
+  a compiler (gen2) that compiles the Basalt compiler sources again
+  (gen3) with identical behaviour over the suite — now a permanent
+  `make test` section. **Stage 1 exit criterion met: Basalt compiles
+  itself.** Stage 2 (lists of lists, structs, modules) is next.
+- Dump format: `else if` chains now emit an `ELSEIF` line (C dump,
+  Basalt parser, checker, and codegen updated together), removing the
+  ambiguity with plain else blocks starting with `if`.
+
+### Fixed
+
+- **Codegen string-buffer truncation:** generated C for long text
+  literals (>~1 KB) was silently truncated by a fixed 1024-byte buffer
+  in `sb_addf` (found via the wasm runtime fraction formatter). Now
+  dynamically sized. Any user program with long literals was affected.
+- Checker/codegen IF handling now restores the pre-branch snapshot
+  before checking/generating the else branch (previously else branches
+  inherited then-branch moved flags — false positives on valid code
+  using large if-else chains, found when self-checking).
+
 ### Stage 1b, slice 3 — the checker, written in Basalt
 
 - Added `src/bsl/checker.bsl`: full strict checker in Basalt over the
