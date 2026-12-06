@@ -63,6 +63,15 @@ test: $(BUILD)/basaltc
 	$(CC) -O2 -std=c11 -o $(BUILD)/good_io $(BUILD)/good_io.c -lm
 	./$(BUILD)/good_io > $(BUILD)/good_io.out
 	printf '66\n33\nBasalt\n?\nfile-content-42\n1\n' | diff - $(BUILD)/good_io.out
+	@echo "--- stage 1b lexer parity (Basalt lexer vs C --tokens oracle):"
+	./$(BUILD)/basaltc src/bsl/lexer.bsl -o $(BUILD)/bsl_lexer.c
+	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_lexer $(BUILD)/bsl_lexer.c -lm
+	@for src in tests/lexer_src1.bsl tests/lexer_src2.bsl; do \
+		./$(BUILD)/basaltc --tokens $$src > $(BUILD)/lexer_c.out; \
+		./$(BUILD)/bsl_lexer $$src > $(BUILD)/lexer_bsl.out; \
+		diff $(BUILD)/lexer_c.out $(BUILD)/lexer_bsl.out || exit 1; \
+		echo "lexer parity OK: $$src"; \
+	done
 	@echo "ALL TESTS PASSED"
 
 clean:

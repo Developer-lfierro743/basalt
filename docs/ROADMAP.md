@@ -54,8 +54,11 @@ A language cannot compile itself before it exists. Basalt's answer:
   forward from stage 2 into the C bootstrap first: `list of T` with
   indexing/`list_push`/`list_length`/`list_get`, plus `byte_at`,
   `text_of_byte`, `text_slice`, `read_file`, `write_file`, `arg_count`,
-  `arg_at` (native; wasm traps for FS/argv). Stage 1b — the rewrite
-  itself, in slices (lexer → parser → checker → codegen) — is next.
+  `arg_at` (native; wasm traps for FS/argv). **Stage 1b slice 1 (done):**
+  the lexer rewritten in Basalt (`src/bsl/lexer.bsl`) — token streams
+  byte-identical to the C lexer, parity-diffed in `make test` against the
+  C compiler's `--tokens` oracle. Remaining slices: parser, checker,
+  codegen, then the fixed-point test.
 - **Entry:** stage-0 exit met; stage-0 compiler trusted as the reference.
 - **Exit:** the Basalt-written compiler passes the same test suite as
   stage 0 (examples run identically, expected-failure tests still fail),

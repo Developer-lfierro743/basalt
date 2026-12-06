@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/Developer-lfierro743/basalt/actions/workflows/ci.yml/badge.svg)](https://github.com/Developer-lfierro743/basalt/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-![Status](https://img.shields.io/badge/status-stage%201a%20%C2%B7%20early%20alpha-orange)
+![Status](https://img.shields.io/badge/status-stage%201b%20%C2%B7%20early%20alpha-orange)
 ![Source files](https://img.shields.io/badge/source-.bsl-blue)
 
 </div>
@@ -181,7 +181,7 @@ the chicken-and-egg problem, and Basalt solves it head-on:
 | Stage | Goal | Status |
 |---|---|---|
 | 0 | Hand-written C bootstrap compiler (`src/basaltc.c`) emitting C11 + wasm32 | ✅ Done, verified |
-| 1 | Rewrite `basaltc` in Basalt (1a: lists + host IO pulled forward; 1b: the rewrite) | In progress — 1a done |
+| 1 | Rewrite `basaltc` in Basalt (1a: lists + host IO ✅ · 1b: lexer ✅, parser next) | In progress |
 | 2 | Self-hosted compiler (fixed-point test), lists and modules | Planned |
 | 3 | Native Wasm-GC emitter; Strata engine host ABI | Planned |
 
@@ -207,7 +207,9 @@ basalt/
 ├── tools/
 │   └── run-wasm.js      <- Node host runner for Phase-A wasm32 modules
 └── src/
-    └── basaltc.c        <- stage-0 compiler, hand-written in C
+    ├── basaltc.c        <- stage-0 compiler, hand-written in C
+    └── bsl/
+        └── lexer.bsl    <- stage-1b slice 1: lexer rewritten in Basalt
 ```
 
 ## Documentation
@@ -228,7 +230,10 @@ examples running natively; ten `bad_*.bsl` programs correctly rejected;
 runnable `good_*.bsl` programs (casts, imports, lists, host IO) matching
 expected output; imports; lists (`list of T`) with bounds-checked indexing;
 text byte access and native file/argv host builtins; and the Phase-A wasm32
-backend (lists included; file IO traps in the sandbox).
+backend (lists included; file IO traps in the sandbox). Stage 1b slice 1
+is also done: the lexer rewritten in Basalt (`src/bsl/lexer.bsl`) produces
+token streams byte-identical to the C lexer (parity-checked in
+`make test` against `basaltc --tokens`).
 
 **Not yet implemented:** structs (later stages; the compiler rejects them
 with a clear error today), lists of lists, modules beyond plain `import`,

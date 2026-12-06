@@ -11,6 +11,26 @@ breaking language changes bump the minor version until 1.0.
 
 ## [Unreleased]
 
+### Stage 1b, slice 1 — the lexer, written in Basalt
+
+- Added `src/bsl/lexer.bsl`: the Basalt lexer implemented in Basalt
+  (tokenizes a `.bsl` file given as argv[1], prints `kind|line|col|lexeme`).
+  `make test` diffs its output against the C compiler's new `--tokens`
+  oracle mode on `tests/lexer_src*.bsl` — byte-identical token streams
+  (also verified on both examples and on lexer.bsl itself, 1451 tokens).
+- Added `basaltc --tokens <file.bsl>` oracle mode (stage-1b parity tool).
+- Added `exit_with(whole)` builtin (native: exit status; wasm: trap), so
+  Basalt-written tools can fail properly.
+- Parser/checker/codegen slices are next; the lexer is slice 1 of 4.
+
+### Changed
+
+- **`text_length` now borrows** its argument instead of consuming it
+  (consistent with `list_length`). Programs that relied on the old
+  consume-and-free behaviour still work: the argument is now freed at its
+  normal scope-exit/return point. `tests/bad_move.bsl` is unaffected
+  (it moves via a user function parameter).
+
 ## [0.2.0] — 2026-12-06
 
 Stage 1a: lists and host I/O pulled forward (decision: option B) so the

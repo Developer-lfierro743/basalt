@@ -73,7 +73,8 @@ make function shout(s: text) -> text {
   skipped, so each buffer is freed exactly once *by construction* — the
   checker and code generator track the same moved-sets.
 - Concatenation allocates a fresh buffer and frees both operands (they were
-  moved into the operation). `text_length` frees its argument.
+  moved into the operation). `text_length` borrows its argument (the caller
+  keeps ownership; it is freed at scope exit / return as usual).
 - Lists (stage 1a) are `{ data, len, cap }` structs with per-element-type
   helpers (`basalt_list_<elem>_lit/push/get/set/length/free`), generated for
   `whole/small/byte/fraction/truth/text`. `list_push` grows with `realloc`;

@@ -724,8 +724,9 @@ static Type check_expr(Expr *e, int consume) {
                 int is_slice = !strcmp(nm, "text_slice"), is_read = !strcmp(nm, "read_file");
                 int is_write = !strcmp(nm, "write_file"), is_ac = !strcmp(nm, "arg_count");
                 int is_aa = !strcmp(nm, "arg_at");
-                if (is_byte_at || is_tob || is_slice || is_read || is_write || is_ac || is_aa) {
-                    int want = (is_tob || is_read || is_aa) ? 1 : (is_byte_at || is_write) ? 2 : is_slice ? 3 : 0;
+                int is_exit = !strcmp(nm, "exit_with");
+                if (is_byte_at || is_tob || is_slice || is_read || is_write || is_ac || is_aa || is_exit) {
+                    int want = (is_tob || is_read || is_aa || is_exit) ? 1 : (is_byte_at || is_write) ? 2 : is_slice ? 3 : 0;
                     if (e->nargs != want)
                         diag(e->tok.file, e->tok.line, e->tok.col, "function '%s' takes %d argument(s) but got %d", nm, want, e->nargs);
                     Type wt[3]; wt[0] = wt[1] = wt[2] = mk_type(T_ERROR);
@@ -736,6 +737,7 @@ static Type check_expr(Expr *e, int consume) {
                     else if (is_write) { wt[0] = mk_type(T_TEXT); wt[1] = mk_type(T_TEXT); r = mk_type(T_NOTHING); }
                     else if (is_ac) { r = mk_type(T_WHOLE); }
                     else if (is_aa) { wt[0] = mk_type(T_WHOLE); r = mk_type(T_TEXT); }
+                    else if (is_exit) { wt[0] = mk_type(T_WHOLE); r = mk_type(T_NOTHING); }
                     for (int i = 0; i < e->nargs; i++) {
                         if (i < want) {
                             Type at = check_expr_expected(e->args[i], 0, wt[i]);
@@ -803,7 +805,7 @@ static Type check_expr(Expr *e, int consume) {
             for (int i = 0; i < e->nargs; i++) {
                 Type pt = want_t;
                 if (bi < 0 && i < fn->nparams) pt = fn->params[i].type;
-                int consume_arg = type_owned_kind(pt.kind);
+                int consume_arg = (bi == 0) ? 0 : type_owned_kind(pt.kind); /* text_length borrows */
                 Type at = check_expr_expected(e->args[i], consume_arg, pt);
                 if (i < want_n && pt.kind != T_ERROR && at.kind != T_ERROR)
                     type_compatible(pt, at, e->args[i], &e->args[i]->tok);
@@ -1109,7 +1111,7 @@ static void check_program(void) {
         if (!strcmp(f->name,"list_length") || !strcmp(f->name,"list_get") || !strcmp(f->name,"list_push")
             || !strcmp(f->name,"byte_at") || !strcmp(f->name,"text_of_byte") || !strcmp(f->name,"text_slice")
             || !strcmp(f->name,"read_file") || !strcmp(f->name,"write_file")
-            || !strcmp(f->name,"arg_count") || !strcmp(f->name,"arg_at"))
+            || !strcmp(f->name,"arg_count") || !strcmp(f->name,"arg_at") || !strcmp(f->name,"exit_with"))
             diag(f->tok.file, f->tok.line, f->tok.col, "function name '%s' is reserved for a builtin", f->name);
         for (Func *g = f->next; g; g = g->next)
             if (!g->is_main && !strcmp(f->name, g->name))
@@ -1166,6 +1168,7 @@ static CGSym *g_cg = NULL;
 static int g_cg_depth = 0, g_cg_temp = 0;
 static FILE *g_out = NULL;
 static int g_wasm = 0; /* --wasm: Phase-A wasm32 (MVP) codegen instead of hosted C */
+static int g_dump_tokens = 0; /* --tokens: print lexed tokens (stage-1b oracle) */
 static char *g_cg_mangle(const char *name) { return xasprintf("bsl_%s", name); }
 static CGSym *cg_lookup(const char *name) {
     for (CGSym *s = g_cg; s; s = s->next) if (!strcmp(s->name, name)) return s;
@@ -1255,6 +1258,10 @@ static char *gen_expr(Expr *e, int consume) {
             break;
         }
         case E_CALL: {
+            if (!strcmp(e->text, "exit_with") && e->nargs >= 1) {
+                char *a = gen_expr(e->args[0], 0);
+                sb_addf(&sb, "basalt_exit_with(%s)", a); break;
+            }
             if (!strcmp(e->text, "byte_at") && e->nargs >= 2) {
                 char *a = gen_expr(e->args[0], 0); char *b = gen_expr(e->args[1], 0);
                 sb_addf(&sb, "basalt_text_byte_at(%s, %s)", a, b); break;
@@ -1429,7 +1436,7 @@ static void emit_runtime(void) {
     fputs("static BasaltText basalt_text_from_c(const char *s) { size_t n = strlen(s); char *d = malloc(n + 1); if (!d) exit(1); memcpy(d, s, n + 1); BasaltText t; t.data = d; t.len = n; return t; }\n", g_out);
     fputs("static BasaltText basalt_text_concat(BasaltText a, BasaltText b) { BasaltText r; r.len = a.len + b.len; r.data = malloc(r.len + 1); if (!r.data) exit(1); if (a.len) memcpy(r.data, a.data, a.len); if (b.len) memcpy(r.data + a.len, b.data, b.len); r.data[r.len] = 0; free(a.data); free(b.data); return r; }\n", g_out);
     fputs("static bool basalt_text_equal(BasaltText a, BasaltText b) { return a.len == b.len && (a.len == 0 || memcmp(a.data, b.data, a.len) == 0); }\n", g_out);
-    fputs("static int64_t basalt_text_length(BasaltText s) { int64_t n = (int64_t)s.len; free(s.data); return n; }\n", g_out);
+    fputs("static int64_t basalt_text_length(BasaltText s) { return (int64_t)s.len; }\n", g_out);
     fputs("static BasaltText basalt_whole_to_text(int64_t v) { char buf[32]; int n = snprintf(buf, sizeof buf, \"%lld\", (long long)v); BasaltText t; t.len = (size_t)n; t.data = malloc(t.len + 1); if (!t.data) exit(1); memcpy(t.data, buf, t.len + 1); return t; }\n", g_out);
     fputs("static BasaltText basalt_fraction_to_text(double v) { char buf[64]; int n = snprintf(buf, sizeof buf, \"%.10g\", v); BasaltText t; t.len = (size_t)n; t.data = malloc(t.len + 1); if (!t.data) exit(1); memcpy(t.data, buf, t.len + 1); return t; }\n", g_out);
     fputs("static BasaltText basalt_text_dup_of(BasaltText s) { char *d = malloc(s.len + 1); if (!d) exit(1); if (s.len) memcpy(d, s.data, s.len); d[s.len] = 0; BasaltText t; t.data = d; t.len = s.len; return t; }\n", g_out);
@@ -1437,6 +1444,7 @@ static void emit_runtime(void) {
     fputs("static void basalt_set_args(int argc, char **argv) { basalt_argc = argc; basalt_argv = argv; }\n", g_out);
     fputs("static int64_t basalt_arg_count(void) { return (int64_t)basalt_argc; }\n", g_out);
     fputs("static BasaltText basalt_arg_at(int64_t i) { if (i < 0 || i >= basalt_argc) { fprintf(stderr, \"runtime error: command-line argument out of bounds\\n\"); exit(1); } return basalt_text_from_c(basalt_argv[i]); }\n", g_out);
+    fputs("static void basalt_exit_with(int64_t n) { exit((int)n); }\n", g_out);
     fputs("static int64_t basalt_text_byte_at(BasaltText s, int64_t i) { if (i < 0 || (uint64_t)i >= s.len) { fprintf(stderr, \"runtime error: text index out of bounds\\n\"); exit(1); } return (int64_t)(unsigned char)s.data[i]; }\n", g_out);
     fputs("static BasaltText basalt_text_of_byte(int64_t v) { if (v < 0 || v > 255) { fprintf(stderr, \"runtime error: text_of_byte argument must be 0..255\\n\"); exit(1); } char *d = malloc(2); if (!d) exit(1); d[0] = (char)v; d[1] = 0; BasaltText t; t.data = d; t.len = 1; return t; }\n", g_out);
     fputs("static BasaltText basalt_text_slice(BasaltText s, int64_t start, int64_t len) { if (start < 0 || len < 0 || start > (int64_t)s.len || len > (int64_t)s.len - start) { fprintf(stderr, \"runtime error: text_slice out of bounds\\n\"); exit(1); } char *d = malloc((size_t)len + 1); if (!d) exit(1); if (len) memcpy(d, s.data + start, (size_t)len); d[len] = 0; BasaltText t; t.data = d; t.len = (size_t)len; return t; }\n", g_out);
@@ -1469,7 +1477,7 @@ static void emit_runtime_wasm(void) {
     fputs("static BasaltText basalt_text_from_c(const char *s) { size_t n = strlen(s); char *d = basalt_wasm_alloc(n + 1); memcpy(d, s, n + 1); BasaltText t; t.data = d; t.len = n; return t; }\n", g_out);
     fputs("static BasaltText basalt_text_concat(BasaltText a, BasaltText b) { BasaltText r; r.len = a.len + b.len; r.data = basalt_wasm_alloc(r.len + 1); if (a.len) memcpy(r.data, a.data, a.len); if (b.len) memcpy(r.data + a.len, b.data, b.len); r.data[r.len] = 0; free(a.data); free(b.data); return r; }\n", g_out);
     fputs("static bool basalt_text_equal(BasaltText a, BasaltText b) { return a.len == b.len && (a.len == 0 || memcmp(a.data, b.data, a.len) == 0); }\n", g_out);
-    fputs("static int64_t basalt_text_length(BasaltText s) { int64_t n = (int64_t)s.len; free(s.data); return n; }\n", g_out);
+    fputs("static int64_t basalt_text_length(BasaltText s) { return (int64_t)s.len; }\n", g_out);
     fputs("static BasaltText basalt_whole_to_text(int64_t v) { char tmp[24]; int pos = 24; uint64_t u; if (v < 0) u = (uint64_t)(-(v + 1)) + 1; else u = (uint64_t)v; if (u == 0) tmp[--pos] = '0'; while (u) { tmp[--pos] = (char)('0' + (u % 10)); u /= 10; } if (v < 0) tmp[--pos] = '-'; int n = 24 - pos; BasaltText t; t.len = (size_t)n; t.data = basalt_wasm_alloc(t.len + 1); for (int i = 0; i < n; i++) t.data[i] = tmp[pos + i]; t.data[n] = 0; return t; }\n", g_out);
     fputs("static double basalt_pow10i(int n) { double r = 1.0; while (n > 0) { r *= 10.0; n--; } while (n < 0) { r /= 10.0; n++; } return r; }\n", g_out);
     fputs("static BasaltText basalt_fraction_to_text(double v) { char buf[64]; int bi = 0; const char *special = 0; if (v != v) special = \"nan\"; else if (v > 1.7976931348623157e308) special = \"inf\"; else if (v < -1.7976931348623157e308) special = \"-inf\"; if (special) { while (*special) buf[bi++] = *special++; } else { int neg = 0; if (v < 0) { neg = 1; v = -v; } if (v == 0) { if (neg) buf[bi++] = '-'; buf[bi++] = '0'; } else { int e = 0; double m = v; while (m >= 10.0) { m /= 10.0; e++; } while (m < 1.0) { m *= 10.0; e--; } if (neg) buf[bi++] = '-'; if (e < -4 || e >= 10) { uint64_t sig = (uint64_t)(m * 1e9 + 0.5); if (sig >= 10000000000ULL) { sig /= 10; e++; } char dig[10]; for (int i = 9; i >= 0; i--) { dig[i] = (char)('0' + (sig % 10)); sig /= 10; } buf[bi++] = dig[0]; buf[bi++] = '.'; int last = 10; while (last > 1 && dig[last - 1] == '0') last--; for (int i = 1; i < last; i++) buf[bi++] = dig[i]; if (last == 1) bi--; buf[bi++] = 'e'; if (e < 0) { buf[bi++] = '-'; e = -e; } buf[bi++] = (char)('0' + (e / 10) % 10); buf[bi++] = (char)('0' + e % 10); } else { uint64_t ip = (uint64_t)v; double frac = v - (double)ip; int f = 9 - e; if (f < 0) f = 0; uint64_t scale = 1; for (int i = 0; i < f; i++) scale *= 10ULL; uint64_t fs = (uint64_t)(frac * basalt_pow10i(f) + 0.5); if (fs >= scale) { ip++; fs = 0; } char rev[24]; int ri = 0; if (ip == 0) rev[ri++] = '0'; while (ip) { rev[ri++] = (char)('0' + (ip % 10)); ip /= 10; } while (ri > 0) buf[bi++] = rev[--ri]; if (f > 0) { char fdig[24]; uint64_t t = fs; for (int i = f - 1; i >= 0; i--) { fdig[i] = (char)('0' + (t % 10)); t /= 10; } int last = f; while (last > 0 && fdig[last - 1] == '0') last--; if (last > 0) { buf[bi++] = '.'; for (int i = 0; i < last; i++) buf[bi++] = fdig[i]; } } } } } BasaltText t; t.len = (size_t)bi; t.data = basalt_wasm_alloc(t.len + 1); for (int i = 0; i < bi; i++) t.data[i] = buf[i]; t.data[bi] = 0; return t; }\n", g_out);
@@ -1478,6 +1486,7 @@ static void emit_runtime_wasm(void) {
     fputs("static void basalt_set_args(int argc, char **argv) { (void)argc; (void)argv; }\n", g_out);
     fputs("static int64_t basalt_arg_count(void) { return 0; }\n", g_out);
     fputs("static BasaltText basalt_arg_at(int64_t i) { (void)i; __builtin_trap(); }\n", g_out);
+    fputs("static void basalt_exit_with(int64_t n) { (void)n; __builtin_trap(); }\n", g_out);
     fputs("static int64_t basalt_text_byte_at(BasaltText s, int64_t i) { if (i < 0 || (uint64_t)i >= s.len) __builtin_trap(); return (int64_t)(unsigned char)s.data[i]; }\n", g_out);
     fputs("static BasaltText basalt_text_of_byte(int64_t v) { if (v < 0 || v > 255) __builtin_trap(); char *d = basalt_wasm_alloc(2); d[0] = (char)v; d[1] = 0; BasaltText t; t.data = d; t.len = 1; return t; }\n", g_out);
     fputs("static BasaltText basalt_text_slice(BasaltText s, int64_t start, int64_t len) { if (start < 0 || len < 0 || start > (int64_t)s.len || len > (int64_t)s.len - start) __builtin_trap(); char *d = basalt_wasm_alloc((size_t)len + 1); if (len) memcpy(d, s.data + start, (size_t)len); d[len] = 0; BasaltText t; t.data = d; t.len = (size_t)len; return t; }\n", g_out);
@@ -1733,8 +1742,9 @@ static void usage(const char *argv0) {
         "usage: %s <file.bsl> -o <output.c>\n"
         "       %s <file.bsl>            (writes <name>.c next to the source)\n"
         "       %s --wasm <file.bsl> -o <output.c>  (no-libc C for clang wasm32)\n"
+        "       %s --tokens <file.bsl>     (print tokens as kind|line|col|lexeme)\n"
         "then build the C with any C11 compiler, e.g.: cc -O2 -std=c11 out.c -o prog\n",
-        argv0, argv0, argv0);
+        argv0, argv0, argv0, argv0);
 }
 int main(int argc, char **argv) {
     const char *input = NULL, *output = NULL;
@@ -1742,6 +1752,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "-o") && i + 1 < argc) output = argv[++i];
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { usage(argv[0]); return 0; }
         else if (!strcmp(argv[i], "--wasm")) g_wasm = 1;
+        else if (!strcmp(argv[i], "--tokens")) g_dump_tokens = 1;
         else if (!input) input = argv[i];
         else { fprintf(stderr, "basaltc: unexpected argument '%s'\n", argv[i]); usage(argv[0]); return 2; }
     }
@@ -1754,6 +1765,12 @@ int main(int argc, char **argv) {
         output = derive;
     }
     g_input_path = (char*)input;
+    if (g_dump_tokens) {
+        TokenList tl = lex_file(input, input, 1, 1);
+        for (int i = 0; i < tl.n; i++)
+            printf("%d|%d|%d|%s\n", tl.toks[i].kind, tl.toks[i].line, tl.toks[i].col, tl.toks[i].text);
+        return g_errors ? 1 : 0;
+    }
     parse_program_file(input, input, 1, 1);
     if (!g_errors) check_program();
     if (g_errors) {

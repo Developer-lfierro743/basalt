@@ -118,7 +118,7 @@ Rules the checker enforces:
   Casting to/from `text` otherwise is an error — use the builtins below.
 - Function arguments must match parameter types (same literal rule) and count.
 
-Builtins: `text_length(text) -> whole` (consumes its argument),
+Builtins: `text_length(text) -> whole` (borrows its argument),
 `whole_to_text(whole) -> text`, `fraction_to_text(fraction) -> text`
 (formats like C `%.10g`).
 
@@ -157,7 +157,8 @@ xs[0] = 5                              // index assignment
 (native only today — in the wasm sandbox they trap; a missing/unwritable
 file is a loud runtime error, never a silent empty result),
 `arg_count() -> whole`, `arg_at(whole) -> text` (native: real CLI args,
-`arg_at(0)` is the program name; wasm: count is 0 and `arg_at` traps).
+`arg_at(0)` is the program name; wasm: count is 0 and `arg_at` traps),
+`exit_with(whole) -> nothing` (native: exits with that status; wasm: traps).
 Out-of-bounds access in any of these is a runtime trap (see above).
 
 ## 7. Checker rule catalogue (all are compile errors)
