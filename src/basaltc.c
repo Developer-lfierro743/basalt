@@ -72,9 +72,24 @@ static void diag(const char *file, int line, int col, const char *fmt, ...) {
 
 /* ---------- types ---------- */
 enum { T_ERROR=0, T_WHOLE, T_SMALL, T_BYTE, T_FRACTION, T_TRUTH, T_TEXT, T_NOTHING, T_LIST };
-typedef struct { int kind; int elem; } Type;
-static Type mk_type(int kind) { Type t; t.kind = kind; t.elem = T_ERROR; return t; }
-static Type mk_list(int elem) { Type t; t.kind = T_LIST; t.elem = elem; return t; }
+typedef struct Type Type;
+struct Type { int kind; Type *elemp; }; /* elemp: element type for T_LIST, else NULL */
+static Type mk_type(int kind) { Type t; t.kind = kind; t.elemp = NULL; return t; }
+static Type mk_list(Type elem) { Type t; t.kind = T_LIST; Type *p = xmalloc(sizeof *p); *p = elem; t.elemp = p; return t; }
+static int type_equal(Type a, Type b) {
+    if (a.kind != b.kind) return 0;
+    if (a.kind != T_LIST) return 1;
+    return type_equal(*a.elemp, *b.elemp);
+}
+/* list nesting depth (0 for non-lists) and innermost base kind */
+static int type_list_depth(Type t) { int d = 0; while (t.kind == T_LIST) { d++; t = *t.elemp; } return d; }
+static int type_innermost(Type t) { while (t.kind == T_LIST) t = *t.elemp; return t.kind; }
+/* stage-2.0 validity: base scalar/text innermost, nesting depth <= 2 */
+static int type_valid_deep(Type t) {
+    int k = type_innermost(t);
+    if (type_list_depth(t) > 2) return 0;
+    return k == T_WHOLE || k == T_SMALL || k == T_BYTE || k == T_FRACTION || k == T_TRUTH || k == T_TEXT;
+}
 static const char *type_name(Type t) {
     switch (t.kind) {
         case T_WHOLE: return "whole"; case T_SMALL: return "small"; case T_BYTE: return "byte";
@@ -279,7 +294,7 @@ static Type parse_type(Parser *p) {
     if (t->kind == TK_LIST) {
         p_next(p); p_expect(p, TK_OF, "'of' after 'list'");
         Type el = parse_type(p);
-        return mk_list(el.kind);
+        return mk_list(el);
     }
     if (t->kind != TK_IDENT) { p_err(p, t, "expected a type name"); p_next(p); return mk_type(T_ERROR); }
     p_next(p);
@@ -631,11 +646,11 @@ static int snap_get(const Snap *sn, Sym *target, int *init, int *moved) {
 
 static void check_type_supported(Type t, Token *tok, const char *what, int allow_nothing) {
     if (t.kind == T_LIST) {
-        if (t.elem == T_LIST)
-            diag(tok->file, tok->line, tok->col, "list of lists is not supported yet: %s cannot use it", what);
-        else if (t.elem == T_NOTHING)
+        if (type_list_depth(t) > 2)
+            diag(tok->file, tok->line, tok->col, "lists nested more than 2 deep are not supported yet: %s cannot use it", what);
+        else if (type_innermost(t) == T_NOTHING)
             diag(tok->file, tok->line, tok->col, "a list cannot hold 'nothing' values: %s", what);
-        else if (t.elem == T_ERROR)
+        else if (type_innermost(t) == T_ERROR)
             diag(tok->file, tok->line, tok->col, "invalid element type in list for %s", what);
     }
     else if (t.kind == T_NOTHING && !allow_nothing)
@@ -653,7 +668,7 @@ static int whole_lit_fits(int64_t v, int kind) {
    widening to a fraction literal position). */
 static int type_compatible(Type expected, Type actual, Expr *node, Token *tok) {
     if (actual.kind == T_ERROR || expected.kind == T_ERROR) return 0;
-    if (expected.kind == actual.kind && (expected.kind != T_LIST || expected.elem == actual.elem)) return 1;
+    if (type_equal(expected, actual)) return 1;
     if (node && node->kind == E_WHOLE_LIT) {
         if (expected.kind == T_FRACTION) return 1;
         if (type_is_int(expected.kind)) {
@@ -774,7 +789,7 @@ static Type check_expr(Expr *e, int consume) {
                 if (e->nargs >= 1) {
                     Type lt = check_expr(e->args[0], 0);
                     lt_all = lt;
-                    if (lt.kind == T_LIST) elem = mk_type(lt.elem);
+                    if (lt.kind == T_LIST) elem = *lt.elemp;
                     else if (lt.kind != T_ERROR)
                         diag(e->tok.file, e->tok.line, e->tok.col, "'%s' needs a list as its first argument but got %s", e->text, type_name(lt));
                 }
@@ -915,7 +930,7 @@ static Type check_expr(Expr *e, int consume) {
         }
         case E_LIST_LIT: {
             Type elem = mk_type(T_ERROR);
-            if (g_expected.kind == T_LIST) elem = mk_type(g_expected.elem);
+            if (g_expected.kind == T_LIST) elem = *g_expected.elemp;
             for (int i = 0; i < e->nargs; i++) {
                 Type et = check_expr_expected(e->args[i], 1, elem);
                 if (elem.kind == T_ERROR) elem = et;
@@ -923,16 +938,16 @@ static Type check_expr(Expr *e, int consume) {
             }
             if (e->nargs == 0 && g_expected.kind != T_LIST)
                 diag(e->tok.file, e->tok.line, e->tok.col, "empty list literal [] needs a list type from context (e.g. let xs: list of whole = [])");
-            if (elem.kind == T_NOTHING || elem.kind == T_LIST)
+            if (!type_valid_deep(mk_list(elem)))
                 diag(e->tok.file, e->tok.line, e->tok.col, "lists cannot hold %s values", type_name(elem));
-            r = mk_list(elem.kind);
+            r = mk_list(elem);
             break;
         }
         case E_INDEX: {
             Type lt = check_expr_expected(e->left, 0, mk_type(T_ERROR));
             Type it = check_expr_expected(e->right, 0, mk_type(T_WHOLE));
             if (it.kind != T_ERROR) type_compatible(mk_type(T_WHOLE), it, e->right, &e->right->tok);
-            if (lt.kind == T_LIST) r = mk_type(lt.elem);
+            if (lt.kind == T_LIST) r = *lt.elemp;
             else {
                 if (lt.kind != T_ERROR)
                     diag(e->tok.file, e->tok.line, e->tok.col, "cannot index a %s value (only lists can be indexed)", type_name(lt));
@@ -1016,7 +1031,7 @@ static void check_stmt(Stmt *s) {
                 diag(s->tok.file, s->tok.line, s->tok.col, "cannot index-assign a %s value (only lists can be indexed)", type_name(target->type));
                 check_expr(s->expr, 0); check_expr(s->expr2, 0); break;
             }
-            Type elem = mk_type(target->type.elem);
+            Type elem = *target->type.elemp;
             Type it = check_expr_expected(s->expr, 0, mk_type(T_WHOLE));
             if (it.kind != T_ERROR) type_compatible(mk_type(T_WHOLE), it, s->expr, &s->expr->tok);
             Type vt = check_expr_expected(s->expr2, elem.kind == T_TEXT, elem);
@@ -1228,22 +1243,24 @@ static CGSnap cg_snap(void) {
 static void cg_snap_restore(const CGSnap *sn) {
     for (int i = 0; i < sn->n; i++) sn->syms[i]->moved = sn->moved[i];
 }
+static const char *list_elem_cap(int kind);
 static const char *c_type(Type t) {
     switch (t.kind) {
         case T_WHOLE: return "int64_t"; case T_SMALL: return "int32_t"; case T_BYTE: return "uint8_t";
         case T_FRACTION: return "double"; case T_TRUTH: return "bool"; case T_TEXT: return "BasaltText";
-        case T_LIST:
-            switch (t.elem) {
-                case T_WHOLE: return "BasaltListWhole"; case T_SMALL: return "BasaltListSmall";
-                case T_BYTE: return "BasaltListByte"; case T_FRACTION: return "BasaltListFraction";
-                case T_TRUTH: return "BasaltListTruth"; case T_TEXT: return "BasaltListText";
-                default: return "BasaltListWhole";
-            }
+        case T_LIST: {
+            static char bufs[4][64]; static int ring = 0;
+            char *b = bufs[ring++ & 3];
+            if (t.elemp->kind == T_LIST) snprintf(b, 64, "BasaltListList%s", list_elem_cap(t.elemp->elemp->kind));
+            else snprintf(b, 64, "BasaltList%s", list_elem_cap(t.elemp->kind));
+            return b;
+        }
         default: return "int64_t";
     }
 }
-static const char *list_elem_suffix(int kind) {
-    switch (kind) {
+static const char *list_elem_suffix(Type t) {
+    if (t.kind == T_LIST) return xasprintf("list_%s", list_elem_suffix(*t.elemp));
+    switch (t.kind) {
         case T_WHOLE: return "whole"; case T_SMALL: return "small"; case T_BYTE: return "byte";
         case T_FRACTION: return "fraction"; case T_TRUTH: return "truth"; case T_TEXT: return "text";
         default: return "whole";
@@ -1326,24 +1343,24 @@ static char *gen_expr(Expr *e, int consume) {
             }
             if (!strcmp(e->text, "list_clone") && e->nargs >= 1) {
                 char *a = gen_expr(e->args[0], 0);
-                sb_addf(&sb, "basalt_list_%s_clone(%s)", list_elem_suffix(e->args[0]->resolved.elem), a);
+                sb_addf(&sb, "basalt_list_%s_clone(%s)", list_elem_suffix(*e->args[0]->resolved.elemp), a);
                 break;
             }
             if (!strcmp(e->text, "list_length") && e->nargs >= 1) {
                 char *a = gen_expr(e->args[0], 0);
-                sb_addf(&sb, "basalt_list_%s_length(%s)", list_elem_suffix(e->args[0]->resolved.elem), a);
+                sb_addf(&sb, "basalt_list_%s_length(%s)", list_elem_suffix(*e->args[0]->resolved.elemp), a);
                 break;
             }
             if (!strcmp(e->text, "list_get") && e->nargs >= 2) {
                 char *a = gen_expr(e->args[0], 0);
                 char *b = gen_expr(e->args[1], 0);
-                sb_addf(&sb, "basalt_list_%s_get(%s, %s)", list_elem_suffix(e->args[0]->resolved.elem), a, b);
+                sb_addf(&sb, "basalt_list_%s_get(%s, %s)", list_elem_suffix(*e->args[0]->resolved.elemp), a, b);
                 break;
             }
             if (!strcmp(e->text, "list_push") && e->nargs >= 2) {
-                int elem = e->args[0]->resolved.elem;
+                Type elem = *e->args[0]->resolved.elemp;
                 char *a = gen_expr(e->args[0], 0);
-                char *b = gen_expr(e->args[1], elem == T_TEXT);
+                char *b = gen_expr(e->args[1], elem.kind == T_TEXT);
                 sb_addf(&sb, "basalt_list_%s_push(&(%s), %s)", list_elem_suffix(elem), a, b);
                 break;
             }
@@ -1402,12 +1419,12 @@ static char *gen_expr(Expr *e, int consume) {
             break;
         }
         case E_LIST_LIT: {
-            int elem = e->resolved.elem;
+            Type elem = *e->resolved.elemp;
             const char *sfx = list_elem_suffix(elem);
             sb_addf(&sb, "basalt_list_%s_lit(%d, ", sfx, e->nargs);
             if (e->nargs == 0) sb_add(&sb, "NULL");
             else {
-                sb_addf(&sb, "(%s[]){", c_type(mk_type(elem)));
+                sb_addf(&sb, "(%s[]){", c_type(elem));
                 for (int i = 0; i < e->nargs; i++) {
                     char *el = gen_expr(e->args[i], 1);
                     if (i) sb_add(&sb, ", ");
@@ -1419,7 +1436,7 @@ static char *gen_expr(Expr *e, int consume) {
             break;
         }
         case E_INDEX: {
-            const char *sfx = list_elem_suffix(e->resolved.kind);
+            const char *sfx = list_elem_suffix(e->resolved);
             char *l = gen_expr(e->left, 0);
             char *idx = gen_expr(e->right, 0);
             sb_addf(&sb, "basalt_list_%s_get(%s, %s)", sfx, l, idx);
@@ -1438,42 +1455,57 @@ static void emit_list_runtime(int wasm) {
     };
     const char *fail = wasm ? "__builtin_trap();"
                             : "fprintf(stderr, \"runtime error: list index out of bounds\\n\"); exit(1);";
+    struct { char ct[48]; char sfx[40]; char cap[48]; int cat; char base[24]; } descs[12];
+    int nd = 0;
     for (unsigned ei = 0; ei < sizeof(ELEMS)/sizeof(ELEMS[0]); ei++) {
-        int kind = ELEMS[ei].kind;
-        const char *ct = ELEMS[ei].ct;
-        const char *sfx = list_elem_suffix(kind);
-        const char *cap = list_elem_cap(kind);
-        int is_text = (kind == T_TEXT);
+        snprintf(descs[nd].ct, sizeof descs[nd].ct, "%s", ELEMS[ei].ct);
+        snprintf(descs[nd].sfx, sizeof descs[nd].sfx, "%s", list_elem_suffix(mk_type(ELEMS[ei].kind)));
+        snprintf(descs[nd].cap, sizeof descs[nd].cap, "%s", list_elem_cap(ELEMS[ei].kind));
+        descs[nd].cat = (ELEMS[ei].kind == T_TEXT) ? 1 : 0;
+        descs[nd].base[0] = 0;
+        nd++;
+    }
+    for (unsigned ei = 0; ei < sizeof(ELEMS)/sizeof(ELEMS[0]); ei++) {
+        snprintf(descs[nd].ct, sizeof descs[nd].ct, "BasaltList%s", list_elem_cap(ELEMS[ei].kind));
+        snprintf(descs[nd].sfx, sizeof descs[nd].sfx, "list_%s", list_elem_suffix(mk_type(ELEMS[ei].kind)));
+        snprintf(descs[nd].cap, sizeof descs[nd].cap, "List%s", list_elem_cap(ELEMS[ei].kind));
+        descs[nd].cat = 2;
+        snprintf(descs[nd].base, sizeof descs[nd].base, "%s", list_elem_suffix(mk_type(ELEMS[ei].kind)));
+        nd++;
+    }
+    for (int di = 0; di < nd; di++) {
+        const char *ct = descs[di].ct;
+        const char *sfx = descs[di].sfx;
+        const char *cap = descs[di].cap;
+        int cat = descs[di].cat;
         fprintf(g_out, "typedef struct { %s *data; size_t len; size_t cap; } BasaltList%s;\n", ct, cap);
-        /* lit */
         fprintf(g_out, "BasaltList%s basalt_list_%s_lit(size_t n, const %s *items) { BasaltList%s xs; xs.len = n; xs.cap = n; if (n == 0) { xs.data = NULL; return xs; } ", cap, sfx, ct, cap);
         if (wasm) fprintf(g_out, "xs.data = basalt_wasm_alloc(n * sizeof(%s)); ", ct);
         else fprintf(g_out, "xs.data = malloc(n * sizeof(%s)); if (!xs.data) exit(1); ", ct);
         fprintf(g_out, "memcpy(xs.data, items, n * sizeof(%s)); return xs; }\n", ct);
-        /* push */
         fprintf(g_out, "void basalt_list_%s_push(BasaltList%s *xs, %s v) { if (xs->len == xs->cap) { size_t ncap = xs->cap ? xs->cap * 2 : 4; ", sfx, cap, ct);
         if (wasm) fprintf(g_out, "%s *nd = basalt_wasm_alloc(ncap * sizeof(%s)); if (xs->len) memcpy(nd, xs->data, xs->len * sizeof(%s)); xs->data = nd; ", ct, ct, ct);
         else fprintf(g_out, "%s *nd = realloc(xs->data, ncap * sizeof(%s)); if (!nd) exit(1); xs->data = nd; ", ct, ct);
         fprintf(g_out, "xs->cap = ncap; } xs->data[xs->len++] = v; }\n");
-        /* get */
         fprintf(g_out, "%s basalt_list_%s_get(BasaltList%s xs, int64_t i) { if (i < 0 || (uint64_t)i >= xs.len) { %s } ", ct, sfx, cap, fail);
-        if (is_text) fprintf(g_out, "return basalt_text_dup_of(xs.data[i]); }\n");
+        if (cat == 1) fprintf(g_out, "return basalt_text_dup_of(xs.data[i]); }\n");
+        else if (cat == 2) fprintf(g_out, "return basalt_list_%s_clone(xs.data[i]); }\n", descs[di].base);
         else fprintf(g_out, "return xs.data[i]; }\n");
-        /* set */
         fprintf(g_out, "void basalt_list_%s_set(BasaltList%s *xs, int64_t i, %s v) { if (i < 0 || (uint64_t)i >= xs->len) { %s } ", sfx, cap, ct, fail);
-        if (is_text) fprintf(g_out, "free(xs->data[i].data); ");
+        if (cat == 1) fprintf(g_out, "free(xs->data[i].data); ");
+        else if (cat == 2) fprintf(g_out, "basalt_list_%s_free(xs->data[i]); ", descs[di].base);
         fprintf(g_out, "xs->data[i] = v; }\n");
-        /* length + free */
         fprintf(g_out, "int64_t basalt_list_%s_length(BasaltList%s xs) { return (int64_t)xs.len; }\n", sfx, cap);
-        /* clone (deep for text elements) */
         fprintf(g_out, "BasaltList%s basalt_list_%s_clone(BasaltList%s xs) { BasaltList%s r; r.len = xs.len; r.cap = xs.len; if (xs.len == 0) { r.data = NULL; return r; } ", cap, sfx, cap, cap);
         if (wasm) fprintf(g_out, "r.data = basalt_wasm_alloc(xs.len * sizeof(%s)); ", ct);
         else fprintf(g_out, "r.data = malloc(xs.len * sizeof(%s)); if (!r.data) exit(1); ", ct);
-        if (is_text) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) r.data[i] = basalt_text_dup_of(xs.data[i]); ");
+        if (cat == 1) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) r.data[i] = basalt_text_dup_of(xs.data[i]); ");
+        else if (cat == 2) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) r.data[i] = basalt_list_%s_clone(xs.data[i]); ", descs[di].base);
         else fprintf(g_out, "memcpy(r.data, xs.data, xs.len * sizeof(%s)); ", ct);
         fprintf(g_out, "return r; }\n");
         fprintf(g_out, "void basalt_list_%s_free(BasaltList%s xs) { ", sfx, cap);
-        if (is_text) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) free(xs.data[i].data); ");
+        if (cat == 1) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) free(xs.data[i].data); ");
+        else if (cat == 2) fprintf(g_out, "for (size_t i = 0; i < xs.len; i++) basalt_list_%s_free(xs.data[i]); ", descs[di].base);
         fprintf(g_out, "free(xs.data); }\n");
     }
     fputc('\n', g_out);
@@ -1573,7 +1605,7 @@ static void cg_emit_free_sym(CGSym *s) {
         fprintf(g_out, "if (%s.data) { free(%s.data); %s.data = NULL; }\n", m, m, m);
     } else {
         fprintf(g_out, "basalt_list_%s_free(%s); %s.data = NULL; %s.len = 0; %s.cap = 0;\n",
-                list_elem_suffix(s->type.elem), m, m, m, m);
+                list_elem_suffix(*s->type.elemp), m, m, m, m);
     }
 }
 static void gen_stmt(Stmt *s) {
@@ -1618,7 +1650,7 @@ static void gen_stmt(Stmt *s) {
         }
         case S_INDEX_ASSIGN: {
             CGSym *target = cg_lookup(s->name);
-            Type elem = target ? mk_type(target->type.elem) : mk_type(T_ERROR);
+            Type elem = target ? *target->type.elemp : mk_type(T_ERROR);
             char *idx = gen_expr(s->expr, 0);
             char *val = gen_expr(s->expr2, elem.kind == T_TEXT);
             char *m = g_cg_mangle(s->name);
@@ -1627,7 +1659,7 @@ static void gen_stmt(Stmt *s) {
                 int t = ++g_cg_temp;
                 fprintf(g_out, "{ BasaltText _bsl_t%d = (%s); basalt_list_text_set(&(%s), (%s), _bsl_t%d); }\n", t, val, m, idx, t);
             } else {
-                fprintf(g_out, "basalt_list_%s_set(&(%s), (%s), (%s));\n", list_elem_suffix(elem.kind), m, idx, val);
+                fprintf(g_out, "basalt_list_%s_set(&(%s), (%s), (%s));\n", list_elem_suffix(elem), m, idx, val);
             }
             break;
         }
@@ -1746,7 +1778,7 @@ static void gen_stmt(Stmt *s) {
                 cg_indent(g_ind); fprintf(g_out, "{ BasaltText _bsl_t%d = (%s); free(_bsl_t%d.data); }\n", t, v, t);
             } else if (s->expr->resolved.kind == T_LIST && expr_produces_fresh(s->expr)) {
                 int t = ++g_cg_temp;
-                cg_indent(g_ind); fprintf(g_out, "{ %s _bsl_t%d = (%s); basalt_list_%s_free(_bsl_t%d); }\n", c_type(s->expr->resolved), t, v, list_elem_suffix(s->expr->resolved.elem), t);
+                cg_indent(g_ind); fprintf(g_out, "{ %s _bsl_t%d = (%s); basalt_list_%s_free(_bsl_t%d); }\n", c_type(s->expr->resolved), t, v, list_elem_suffix(*s->expr->resolved.elemp), t);
             } else { cg_indent(g_ind); fprintf(g_out, "(%s);\n", v); }
             break;
         }
@@ -1800,7 +1832,11 @@ static void emit_program(const char *outpath) {
 
 /* ---------- AST dump (--ast oracle for stage-1b parser parity) ---------- */
 static void dump_type_str(Type t, char *buf, size_t n) {
-    if (t.kind == T_LIST) snprintf(buf, n, "list of %s", type_name(mk_type(t.elem)));
+    if (t.kind == T_LIST) {
+        char inner[128];
+        dump_type_str(*t.elemp, inner, sizeof inner);
+        snprintf(buf, n, "list of %.100s", inner);
+    }
     else snprintf(buf, n, "%s", type_name(t));
 }
 static void dump_indent(int ind) { for (int i = 0; i < ind; i++) putchar(' '); }

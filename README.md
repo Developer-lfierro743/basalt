@@ -182,7 +182,7 @@ the chicken-and-egg problem, and Basalt solves it head-on:
 |---|---|---|
 | 0 | Hand-written C bootstrap compiler (`src/basaltc.c`) emitting C11 + wasm32 | ✅ Done, verified |
 | 1 | Rewrite `basaltc` in Basalt (1a: lists + host IO ✅ · 1b: lexer ✅ parser ✅ checker ✅ codegen ✅) | ✅ Done — fixed-point verified |
-| 2 | Self-hosted compiler is home base; lists of lists, structs, modules | Next |
+| 2 | Self-hosted compiler is home base (2.0: nested lists ✅ · 2.1: structs next, then modules) | In progress |
 | 3 | Native Wasm-GC emitter; Strata engine host ABI | Planned |
 
 Details, entry/exit criteria, risks, and open questions:

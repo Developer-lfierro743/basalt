@@ -11,6 +11,25 @@ breaking language changes bump the minor version until 1.0.
 
 ## [Unreleased]
 
+### Stage 2.0 — nested lists (depth 2)
+
+- **`list of list of T`** in both compilers: literals, indexing
+  (`grid[1][2]`), index assignment, `list_push` on sublists obtained
+  via variables, deep-copy semantics on index reads of nested lists
+  (mutating a fetched sublist does not affect the parent). Nesting
+  deeper than 2 is rejected by both checkers (`tests/bad_list_deep.bsl`).
+  Runtime helpers for `BasaltListList<Elem>` are emitted by both
+  codegens (native + wasm). Tests: `tests/good_nested.bsl` across
+  parser/checker/codegen parity and wasm.
+- Basalt-side import expansion now detects cycles exactly
+  (seen-path set) instead of only by depth limit.
+- Next in Stage 2: structs (2.1), then modules.
+
+### Fixed
+
+- `@line:col` dump suffixes and ELSEIF tags from slice 4 are now also
+  exercised on nested-list programs (dump type strings recurse).
+
 ### Stage 1b, slice 4 — codegen in Basalt + FIXED-POINT REACHED 🎉
 
 - Added `src/bsl/codegen.bsl` (+ `codegen_main.bsl` driver): the full

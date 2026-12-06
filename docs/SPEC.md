@@ -146,7 +146,10 @@ xs[0] = 5                              // index assignment
   scope exit frees the buffer and (for `list of text`) every element.
 - There are no list operators: `==`, ordering, and arithmetic on lists are
   compile errors (compare lengths or elements instead). `print` rejects
-  lists. Lists of lists are not supported yet.
+  lists. Lists nest to depth 2 (`list of list of T`); deeper nesting is a
+  compile error. Indexing a nested list returns a deep copy of the sublist,
+  so mutating the copy never affects the parent (assign back with
+  `grid[i] = new_row` to replace it).
 - **Bounds:** indexing or index-assignment outside `0 ..< length` is a
   *runtime* trap (native: error message + exit; wasm: trap), not undefined
   behaviour. The checker cannot know lengths statically in general.
@@ -213,9 +216,10 @@ make main function {
 | Feature | Stage 0/1a (now) | Later |
 |---|---|---|
 | Types whole/small/byte/fraction/truth/text/nothing | ✔ | |
-| `list of T` (literals, indexing, push/length/get) | ✔ stage 1a | list of lists later |
+| `list of T` (literals, indexing, push/length/get) | ✔ stage 1a | |
+| `list of list of T` (depth ≤ 2, deep-copy on index) | ✔ stage 2.0 | deeper nesting later |
 | Text byte access + file/argv host builtins | ✔ stage 1a (native IO; wasm traps) | wasm host FS |
-| Structs/records | — | stage 2+ design |
+| Structs/records | — | stage 2.1 design |
 | Imports (merge model) | ✔ | modules/namespaces stage 2 |
 | Constants: scalar literals | ✔ | text constants later |
 | Native C11 backend | ✔ verified | |

@@ -10,7 +10,7 @@ make main function {
     }
     let path: text = arg_at(1)
     let src: text = read_file(path)
-    let toks: list of text = expand_imports(tokenize(src), dir_of(path), 0)
+    let toks: list of text = expand_imports(tokenize(src), dir_of(path), "", 0)
     let pst: list of text = []
     list_push(pst, "0")
     list_push(pst, "")

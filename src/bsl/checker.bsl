@@ -93,15 +93,25 @@ make function is_owned_type(t: text) -> truth {
     return t == "text" or is_list_type(text_slice(t, 0, text_length(t)))
 }
 
+make function type_depth(t: text) -> whole {
+    let d: whole = 0
+    let u: text = text_slice(t, 0, text_length(t))
+    while is_list_type(text_slice(u, 0, text_length(u))) {
+        d = d + 1
+        u = elem_type(text_slice(u, 0, text_length(u)))
+    }
+    return d
+}
+
 make function type_valid(t: text) -> truth {
-    if t == "whole" or t == "small" or t == "byte" or t == "fraction" or t == "truth" or t == "text" {
-        return true
+    if type_depth(text_slice(t, 0, text_length(t))) > 2 {
+        return false
     }
-    if is_list_type(text_slice(t, 0, text_length(t))) {
-        let e: text = elem_type(text_slice(t, 0, text_length(t)))
-        return e == "whole" or e == "small" or e == "byte" or e == "fraction" or e == "truth" or e == "text"
+    let u: text = text_slice(t, 0, text_length(t))
+    while is_list_type(text_slice(u, 0, text_length(u))) {
+        u = elem_type(text_slice(u, 0, text_length(u)))
     }
-    return false
+    return u == "whole" or u == "small" or u == "byte" or u == "fraction" or u == "truth" or u == "text"
 }
 
 make function scan_word(s: text, pos: whole) -> text {
@@ -119,7 +129,7 @@ make function scan_word(s: text, pos: whole) -> text {
 
 make function scan_type(s: text, pos: whole) -> text {
     if pos + 8 <= text_length(s) and text_slice(s, pos, 8) == "list of " {
-        let inner: text = scan_word(text_slice(s, 0, text_length(s)), pos + 8)
+        let inner: text = scan_type(text_slice(s, 0, text_length(s)), pos + 8)
         return "list of " + field(text_slice(inner, 0, text_length(inner)), 0) + "|" + field(text_slice(inner, 0, text_length(inner)), 1)
     }
     return scan_word(text_slice(s, 0, text_length(s)), pos)
@@ -674,7 +684,8 @@ make function expr_check(st: list of text, consume: whole) -> list of text {
             print "ERROR " + st[12]
             exit_with(1)
         }
-        if is_list_type(text_slice(elem, 0, text_length(elem))) or elem == "nothing" or elem == "" {
+        let outerty: text = "list of " + text_slice(elem, 0, text_length(elem))
+        if elem == "" or not type_valid(text_slice(outerty, 0, text_length(outerty))) {
             print "ERROR " + st[12]
             exit_with(1)
         }

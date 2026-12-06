@@ -160,7 +160,22 @@ make function dir_of(path: text) -> text {
 // recursively. depth guards import cycles (limit 16, slice limitation:
 // the C compiler detects exact cycles; deep chains >16 are rejected
 // here). The imported EOF token is dropped; the outer EOF remains.
-make function expand_imports(toks: list of text, dir: text, depth: whole) -> list of text {
+make function seen_contains(seen: text, path: text) -> truth {
+    let start: whole = 0
+    let i: whole = 0
+    while i <= text_length(seen) {
+        if i == text_length(seen) or byte_at(seen, i) == 31 {
+            if i > start and text_slice(seen, start, i - start) == path {
+                return true
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return false
+}
+
+make function expand_imports(toks: list of text, dir: text, seen: text, depth: whole) -> list of text {
     if depth > 16 {
         print "error: import cycle or nesting too deep"
         exit_with(1)
@@ -172,10 +187,15 @@ make function expand_imports(toks: list of text, dir: text, depth: whole) -> lis
         if tok_kind(text_slice(tok, 0, text_length(tok))) == 17 and i + 1 < list_length(toks) {
             let ipath: text = tok_text(toks[i + 1])
             let full: text = text_slice(dir, 0, text_length(dir)) + ipath
+            if seen_contains(text_slice(seen, 0, text_length(seen)), text_slice(full, 0, text_length(full))) {
+                print "error: import cycle detected"
+                exit_with(1)
+            }
+            let newseen: text = text_slice(seen, 0, text_length(seen)) + text_slice(full, 0, text_length(full)) + text_of_byte(31)
             let subsrc: text = read_file(full)
             let subdir: text = dir_of(full)
             let subtoks: list of text = tokenize(subsrc)
-            let expanded: list of text = expand_imports(subtoks, subdir, depth + 1)
+            let expanded: list of text = expand_imports(subtoks, subdir, text_slice(newseen, 0, text_length(newseen)), depth + 1)
             let j: whole = 0
             while j < list_length(expanded) - 1 {
                 list_push(out, expanded[j])

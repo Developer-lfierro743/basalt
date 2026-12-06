@@ -42,7 +42,7 @@ make main function {
         output = text_slice(input, 0, text_length(input)) + ".c"
     }
     let src: text = read_file(input)
-    let toks: list of text = expand_imports(tokenize(src), dir_of(input), 0)
+    let toks: list of text = expand_imports(tokenize(src), dir_of(input), "", 0)
     let pst: list of text = []
     list_push(pst, "0")
     list_push(pst, "")
