@@ -294,6 +294,9 @@ emitter (stage 3).
   (leak-safe by design; see MEMORY-MODEL R8).
 - The wasm arena is 256 KiB, never reused within a run; `read_file`/
   `write_file`/`arg_at` trap in wasm (no host FS/argv yet).
+- Known bug: `list_push`ing a list variable into a `list of list` can
+  crash (use-after-free of the moved argument). Avoid nested-list
+  pushes until this is fixed.
 - Structs and list nesting are declare-before-use / depth-limited by
   design (see SPEC); forward references are a later stage.
 - This is an early alpha: expect crashes, wrong codegen edge cases, and
