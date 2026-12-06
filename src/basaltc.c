@@ -53,9 +53,11 @@ static void sb_addf(StrBuf *s, const char *fmt, ...) {
 
 /* ---------- diagnostics ---------- */
 static int g_errors = 0;
+static int g_first_err_line = 0;
 static void diag(const char *file, int line, int col, const char *fmt, ...) {
     char msg[1024]; va_list ap; va_start(ap, fmt); vsnprintf(msg, sizeof msg, fmt, ap); va_end(ap);
     fprintf(stderr, "%s:%d:%d: error: %s\n", file, line, col, msg);
+    if (g_errors == 0) g_first_err_line = line;
     g_errors++;
 }
 
@@ -1192,6 +1194,7 @@ static FILE *g_out = NULL;
 static int g_wasm = 0; /* --wasm: Phase-A wasm32 (MVP) codegen instead of hosted C */
 static int g_dump_tokens = 0; /* --tokens: print lexed tokens (stage-1b oracle) */
 static int g_dump_ast = 0; /* --ast: print parsed AST dump (stage-1b oracle) */
+static int g_check_only = 0; /* --check: print OK / ERROR <line> verdict (stage-1b oracle) */
 static char *g_cg_mangle(const char *name) { return xasprintf("bsl_%s", name); }
 static CGSym *cg_lookup(const char *name) {
     for (CGSym *s = g_cg; s; s = s->next) if (!strcmp(s->name, name)) return s;
@@ -1862,17 +1865,17 @@ static void dump_stmt(Stmt *s, int ind) {
             printf("LET %s:", s->name);
             dump_type_str(s->type, tb, sizeof tb); printf("%s", tb);
             if (s->expr) { printf(" = "); dump_expr(s->expr); }
-            printf("\n");
+            printf(" @%d:%d\n", s->tok.line, s->tok.col);
             break;
         case S_ASSIGN:
-            printf("ASSIGN %s = ", s->name); dump_expr(s->expr); printf("\n");
+            printf("ASSIGN %s = ", s->name); dump_expr(s->expr); printf(" @%d:%d\n", s->tok.line, s->tok.col);
             break;
         case S_INDEX_ASSIGN:
             printf("INDEX_ASSIGN %s[", s->name); dump_expr(s->expr);
-            printf("] = "); dump_expr(s->expr2); printf("\n");
+            printf("] = "); dump_expr(s->expr2); printf(" @%d:%d\n", s->tok.line, s->tok.col);
             break;
         case S_IF:
-            printf("IF "); dump_expr(s->expr); printf("\n");
+            printf("IF "); dump_expr(s->expr); printf(" @%d:%d\n", s->tok.line, s->tok.col);
             dump_block(s->body, ind + 2);
             if (s->else_body) {
                 dump_indent(ind); printf("ELSE\n");
@@ -1880,21 +1883,21 @@ static void dump_stmt(Stmt *s, int ind) {
             }
             break;
         case S_WHILE:
-            printf("WHILE "); dump_expr(s->expr); printf("\n");
+            printf("WHILE "); dump_expr(s->expr); printf(" @%d:%d\n", s->tok.line, s->tok.col);
             dump_block(s->body, ind + 2);
             break;
         case S_RETURN:
             printf("RETURN");
             if (s->expr) { printf(" "); dump_expr(s->expr); }
-            printf("\n");
+            printf(" @%d:%d\n", s->tok.line, s->tok.col);
             break;
         case S_PRINT:
-            printf("PRINT "); dump_expr(s->expr); printf("\n");
+            printf("PRINT "); dump_expr(s->expr); printf(" @%d:%d\n", s->tok.line, s->tok.col);
             break;
-        case S_BREAK: printf("BREAK\n"); break;
-        case S_CONTINUE: printf("CONTINUE\n"); break;
+        case S_BREAK: printf("BREAK @%d:%d\n", s->tok.line, s->tok.col); break;
+        case S_CONTINUE: printf("CONTINUE @%d:%d\n", s->tok.line, s->tok.col); break;
         case S_EXPR:
-            printf("EXPR "); dump_expr(s->expr); printf("\n");
+            printf("EXPR "); dump_expr(s->expr); printf(" @%d:%d\n", s->tok.line, s->tok.col);
             break;
     }
 }
@@ -1905,11 +1908,11 @@ static void dump_program_ast(void) {
         printf("CONST %s ", c->name);
         dump_type_str(c->type, tb, sizeof tb); printf("%s ", tb);
         dump_expr(c->value);
-        printf("\n");
+        printf(" @%d:%d\n", c->tok.line, c->tok.col);
     }
     for (Func *f = g_funcs; f; f = f->next) {
         if (f->is_main) {
-            printf("MAIN\n");
+            printf("MAIN @%d:%d\n", f->tok.line, f->tok.col);
         } else {
             printf("FUNC %s (", f->name);
             for (int i = 0; i < f->nparams; i++) {
@@ -1918,7 +1921,7 @@ static void dump_program_ast(void) {
                 printf("%s:%s", f->params[i].name, tb);
             }
             dump_type_str(f->ret, tb, sizeof tb);
-            printf(") -> %s\n", tb);
+            printf(") -> %s @%d:%d\n", tb, f->tok.line, f->tok.col);
         }
         dump_block(f->body, 0);
     }
@@ -1943,6 +1946,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--wasm")) g_wasm = 1;
         else if (!strcmp(argv[i], "--tokens")) g_dump_tokens = 1;
         else if (!strcmp(argv[i], "--ast")) g_dump_ast = 1;
+        else if (!strcmp(argv[i], "--check")) g_check_only = 1;
         else if (!input) input = argv[i];
         else { fprintf(stderr, "basaltc: unexpected argument '%s'\n", argv[i]); usage(argv[0]); return 2; }
     }
@@ -1965,6 +1969,12 @@ int main(int argc, char **argv) {
     if (g_dump_ast) {
         if (g_errors) return 1;
         dump_program_ast();
+        return 0;
+    }
+    if (g_check_only) {
+        if (!g_errors) check_program();
+        if (g_errors) { printf("ERROR %d\n", g_first_err_line); return 1; }
+        printf("OK\n");
         return 0;
     }
     if (!g_errors) check_program();

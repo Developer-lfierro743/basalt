@@ -81,13 +81,31 @@ test: $(BUILD)/basaltc
 		echo "lexer parity OK: $$src"; \
 	done
 	@echo "--- stage 1b parser parity (Basalt parser vs C --ast oracle):"
-	./$(BUILD)/basaltc src/bsl/parser.bsl -o $(BUILD)/bsl_parser.c
+	./$(BUILD)/basaltc src/bsl/parser_main.bsl -o $(BUILD)/bsl_parser.c
 	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_parser $(BUILD)/bsl_parser.c -lm
-	@for src in tests/lexer_src1.bsl tests/lexer_src2.bsl examples/hello.bsl examples/game_loop.bsl tests/good_lists.bsl; do \
+	@for src in tests/lexer_src1.bsl tests/lexer_src2.bsl examples/hello.bsl examples/game_loop.bsl tests/good_lists.bsl tests/good_import.bsl; do \
 		./$(BUILD)/basaltc --ast $$src > $(BUILD)/ast_c.out || exit 1; \
 		./$(BUILD)/bsl_parser $$src > $(BUILD)/ast_bsl.out || exit 1; \
 		diff $(BUILD)/ast_c.out $(BUILD)/ast_bsl.out || exit 1; \
 		echo "parser parity OK: $$src"; \
+	done
+	@echo "--- stage 1b checker parity (Basalt checker vs C --check oracle):"
+	./$(BUILD)/basaltc src/bsl/checker.bsl -o $(BUILD)/bsl_checker.c
+	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_checker $(BUILD)/bsl_checker.c -lm
+	@for src in examples/hello.bsl examples/game_loop.bsl tests/good_casts.bsl tests/good_import.bsl tests/good_lists.bsl tests/good_io.bsl tests/good_clone.bsl tests/good_cond_reassign.bsl tests/lexer_src1.bsl tests/lexer_src2.bsl; do \
+		./$(BUILD)/basaltc --check $$src > $(BUILD)/chk_c.out 2>/dev/null; ce=$$?; \
+		./$(BUILD)/bsl_checker $$src > $(BUILD)/chk_bsl.out 2>/dev/null; be=$$?; \
+		diff $(BUILD)/chk_c.out $(BUILD)/chk_bsl.out || exit 1; \
+		if [ $$ce -eq 0 ] && [ $$be -ne 0 ]; then echo "checker exit mismatch (want OK): $$src"; exit 1; fi; \
+		if [ $$ce -ne 0 ] && [ $$be -eq 0 ]; then echo "checker exit mismatch (want ERROR): $$src"; exit 1; fi; \
+		echo "check parity OK: $$src"; \
+	done
+	@for src in tests/bad_*.bsl; do \
+		./$(BUILD)/basaltc --check $$src > $(BUILD)/chk_c.out 2>/dev/null; ce=$$?; \
+		./$(BUILD)/bsl_checker $$src > $(BUILD)/chk_bsl.out 2>/dev/null; be=$$?; \
+		diff $(BUILD)/chk_c.out $(BUILD)/chk_bsl.out || exit 1; \
+		if [ $$ce -eq 0 ] || [ $$be -eq 0 ]; then echo "expected rejection: $$src"; exit 1; fi; \
+		echo "check parity OK: $$src"; \
 	done
 	@echo "ALL TESTS PASSED"
 

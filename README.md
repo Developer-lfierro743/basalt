@@ -181,7 +181,7 @@ the chicken-and-egg problem, and Basalt solves it head-on:
 | Stage | Goal | Status |
 |---|---|---|
 | 0 | Hand-written C bootstrap compiler (`src/basaltc.c`) emitting C11 + wasm32 | ✅ Done, verified |
-| 1 | Rewrite `basaltc` in Basalt (1a: lists + host IO ✅ · 1b: lexer ✅ parser ✅, checker next) | In progress |
+| 1 | Rewrite `basaltc` in Basalt (1a: lists + host IO ✅ · 1b: lexer ✅ parser ✅ checker ✅, codegen next) | In progress |
 | 2 | Self-hosted compiler (fixed-point test), lists and modules | Planned |
 | 3 | Native Wasm-GC emitter; Strata engine host ABI | Planned |
 
@@ -211,7 +211,9 @@ basalt/
     └── bsl/
         ├── lexer.bsl    <- stage-1b slice 1: lexer library (in Basalt)
         ├── lexer_main.bsl <- lexer command-line driver
-        └── parser.bsl   <- stage-1b slice 2: parser (in Basalt)
+        ├── parser.bsl   <- stage-1b slice 2: parser library (in Basalt)
+        ├── parser_main.bsl <- parser command-line driver
+        └── checker.bsl  <- stage-1b slice 3: checker (in Basalt)
 ```
 
 ## Documentation

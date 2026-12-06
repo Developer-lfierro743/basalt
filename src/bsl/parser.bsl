@@ -140,6 +140,56 @@ make function expect_kind(st: list of text, kind: whole, what: text) -> list of 
     return st
 }
 
+make function dir_of(path: text) -> text {
+    let slash: whole = -1
+    let i: whole = text_length(path) - 1
+    while i >= 0 {
+        if byte_at(path, i) == 47 {
+            slash = i
+            break
+        }
+        i = i - 1
+    }
+    if slash < 0 {
+        return ""
+    }
+    return text_slice(path, 0, slash + 1)
+}
+
+// Splices imported files' tokens in place of each `import "path"` pair,
+// recursively. depth guards import cycles (limit 16, slice limitation:
+// the C compiler detects exact cycles; deep chains >16 are rejected
+// here). The imported EOF token is dropped; the outer EOF remains.
+make function expand_imports(toks: list of text, dir: text, depth: whole) -> list of text {
+    if depth > 16 {
+        print "error: import cycle or nesting too deep"
+        exit_with(1)
+    }
+    let out: list of text = []
+    let i: whole = 0
+    while i < list_length(toks) {
+        let tok: text = toks[i]
+        if tok_kind(text_slice(tok, 0, text_length(tok))) == 17 and i + 1 < list_length(toks) {
+            let ipath: text = tok_text(toks[i + 1])
+            let full: text = text_slice(dir, 0, text_length(dir)) + ipath
+            let subsrc: text = read_file(full)
+            let subdir: text = dir_of(full)
+            let subtoks: list of text = tokenize(subsrc)
+            let expanded: list of text = expand_imports(subtoks, subdir, depth + 1)
+            let j: whole = 0
+            while j < list_length(expanded) - 1 {
+                list_push(out, expanded[j])
+                j = j + 1
+            }
+            i = i + 2
+        } else {
+            list_push(out, tok)
+            i = i + 1
+        }
+    }
+    return out
+}
+
 make function parse_type(st: list of text) -> list of text {
     let p: whole = parse_int(st[0])
     if tok_kind(st[p + 2]) == 24 {
@@ -391,6 +441,8 @@ make function parse_stmt(st: list of text, ind: whole) -> list of text {
     let p: whole = parse_int(st[0])
     let ck: whole = tok_kind(st[p + 2])
     let indt: text = indent_str(ind)
+    let eline: whole = tok_line(st[p + 2])
+    let ecol: whole = tok_col(st[p + 2])
     let result: text = ""
 
     if ck == 9 {
@@ -516,6 +568,17 @@ make function parse_stmt(st: list of text, ind: whole) -> list of text {
     if tok_kind(st[ps + 2]) == 34 {
         st = adv(st)
     }
+    let fin: text = st[1]
+    let nl: whole = text_length(fin)
+    let fi: whole = 0
+    while fi < text_length(fin) {
+        if byte_at(fin, fi) == 10 {
+            nl = fi
+            break
+        }
+        fi = fi + 1
+    }
+    st[1] = text_slice(fin, 0, nl) + " @" + whole_to_text(eline) + ":" + whole_to_text(ecol) + text_slice(fin, nl, text_length(fin) - nl)
     return st
 }
 
@@ -543,6 +606,8 @@ make function parse_block(st: list of text, ind: whole) -> list of text {
 
 make function parse_program(st: list of text) -> list of text {
     let out: text = "PROGRAM"
+    let cout: text = ""
+    let fout: text = ""
     while true {
         let p: whole = parse_int(st[0])
         let k: whole = tok_kind(st[p + 2])
@@ -564,6 +629,8 @@ make function parse_program(st: list of text) -> list of text {
             st = adv(st)
             let pn: whole = parse_int(st[0])
             let cname: text = tok_text(st[pn + 2])
+            let cline: whole = tok_line(st[pn + 2])
+            let ccol: whole = tok_col(st[pn + 2])
             st = adv(st)
             st = expect_kind(st, 33, "':' and a type for the constant")
             st = parse_type(st)
@@ -571,20 +638,24 @@ make function parse_program(st: list of text) -> list of text {
             st = expect_kind(st, 35, "'=' and a literal value for the constant")
             st = parse_expr(st)
             let cval: text = st[1]
-            out = out + "\nCONST " + cname + " " + cty + " " + cval
+            cout = cout + "\nCONST " + cname + " " + cty + " " + cval + " @" + whole_to_text(cline) + ":" + whole_to_text(ccol)
         } else if wk == 7 {
+            let mline: whole = tok_line(st[pw + 2])
+            let mcol: whole = tok_col(st[pw + 2])
             st = adv(st)
             st = expect_kind(st, 6, "'function' after 'make main'")
             st = parse_block(st, 0)
             let mbody: text = st[1]
-            out = out + "\nMAIN"
+            fout = fout + "\nMAIN @" + whole_to_text(mline) + ":" + whole_to_text(mcol)
             if mbody != "" {
-                out = out + "\n" + mbody
+                fout = fout + "\n" + mbody
             }
         } else if wk == 6 {
             st = adv(st)
             let pf: whole = parse_int(st[0])
             let fname: text = tok_text(st[pf + 2])
+            let fline: whole = tok_line(st[pf + 2])
+            let fcol: whole = tok_col(st[pf + 2])
             st = adv(st)
             st = expect_kind(st, 26, "'(' before the parameter list")
             let params: text = ""
@@ -616,35 +687,19 @@ make function parse_program(st: list of text) -> list of text {
             let ret: text = st[1]
             st = parse_block(st, 0)
             let fbody: text = st[1]
-            out = out + "\nFUNC " + fname + " (" + params + ") -> " + ret
+            fout = fout + "\nFUNC " + fname + " (" + params + ") -> " + ret + " @" + whole_to_text(fline) + ":" + whole_to_text(fcol)
             if fbody != "" {
-                out = out + "\n" + fbody
+                fout = fout + "\n" + fbody
             }
         } else {
             print "error: expected 'constant', 'function', or 'main' after 'make'"
             exit_with(1)
         }
     }
-    st[1] = out
+    st[1] = out + cout + fout
     return st
 }
 
-make main function {
-    if arg_count() != 2 {
-        print "usage: bsl_parser <file.bsl>"
-        exit_with(2)
-    }
-    let path: text = arg_at(1)
-    let src: text = read_file(path)
-    let toks: list of text = tokenize(src)
-    let st: list of text = []
-    list_push(st, "0")
-    list_push(st, "")
-    let i: whole = 0
-    while i < list_length(toks) {
-        list_push(st, toks[i])
-        i = i + 1
-    }
-    st = parse_program(st)
-    print st[1]
-}
+// NOTE: no main function here by design — this file is the parser
+// library imported by parser_main.bsl (tool driver) and checker.bsl
+// (stage 1b slice 3). A program gets exactly one main.

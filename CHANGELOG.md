@@ -11,6 +11,25 @@ breaking language changes bump the minor version until 1.0.
 
 ## [Unreleased]
 
+### Stage 1b, slice 3 — the checker, written in Basalt
+
+- Added `src/bsl/checker.bsl`: full strict checker in Basalt over the
+  parser dump (symbol/function tables as text lists; branch/loop
+  snapshot merging mirrors the C checker, including may-be-moved and
+  always-returns fallthrough rules). Verdict parity with the C
+  compiler's `--check` oracle (stdout `OK` / `ERROR <line>` + exit
+  status) is diffed in `make test` over both examples, all `good_*.bsl`,
+  `lexer_src*.bsl`, and all `bad_*.bsl` — all matching, including exact
+  error line numbers.
+- Dump lines now carry a ` @line:col` suffix (C dump and Basalt parser
+  updated together; parser parity re-verified) so checker diagnostics
+  can report source lines.
+- The Basalt parser/checker drivers now expand `import` by token
+  splicing (`expand_imports` in the parser library; depth limit 16
+  guards cycles in this slice).
+- Parser dump now groups CONST lines before FUNC/MAIN lines, matching
+  the C dump's list order.
+
 ### Stage 1b, slice 2 — the parser, written in Basalt
 
 - Added `src/bsl/parser.bsl`: recursive-descent parser in Basalt
