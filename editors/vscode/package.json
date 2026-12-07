@@ -1,8 +1,12 @@
 {
   "name": "basalt-lang",
   "displayName": "Basalt Language",
-  "description": "Basalt language support for .basalt files: syntax highlighting, snippets, bracket matching, and folding. Declarative only — no runtime code.",
-  "version": "0.3.0",
+  "description": "Basalt language support for .basalt files: live compiler diagnostics, syntax highlighting, snippets, build tasks, bracket matching, and folding.",
+  "version": "0.4.0",
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:basalt"
+  ],
   "publisher": "Developer-lfierro743",
   "license": "MIT",
   "repository": {
@@ -59,9 +63,40 @@
         "basalt.compiler.path": {
           "type": "string",
           "default": "basaltc",
-          "description": "Path to the Basalt compiler executable (basaltc). Reserved for future tooling features; syntax highlighting works without it."
+          "description": "Path to the Basalt compiler executable (basaltc). Used for live diagnostics and the build task."
+        },
+        "basalt.diagnostics.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run the compiler's checker on open/change/save and show errors as squiggles in the Problems panel."
         }
       }
+    },
+    "tasks": {
+      "version": "2.0.0",
+      "tasks": [
+        {
+          "label": "Basalt: compile active file",
+          "type": "shell",
+          "command": "${config:basalt.compiler.path}",
+          "args": ["${file}", "-o", "${fileBasenameNoExtension}.c"],
+          "options": { "cwd": "${fileDirname}" },
+          "group": "build",
+          "problemMatcher": {
+            "owner": "basaltc",
+            "fileLocation": "absolute",
+            "pattern": [
+              {
+                "regexp": "^(.+?):(\\d+):(\\d+):\\s+error:\\s+(.*)$",
+                "file": 1,
+                "line": 2,
+                "column": 3,
+                "message": 4
+              }
+            ]
+          }
+        }
+      ]
     }
   }
 }

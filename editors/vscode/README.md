@@ -31,6 +31,27 @@ and `while` blocks), and snippets: `main`, `function`, `struct`, `if`,
 `while`, `let`, `import`, `print`, `list`, `literal` (struct literal),
 `constant`.
 
+## Live diagnostics (v0.4.0)
+
+When a `.basalt` file is open, the extension runs the compiler's checker
+(`basaltc --check`) on open, change (debounced), and save, and shows every
+error as a squiggle in the Problems panel — with the file, line, and column
+the compiler reports. Import errors resolve relative to the checked file,
+since Basalt imports are file-relative.
+
+The compiler is looked up from the `basalt.compiler.path` setting
+(default `basaltc` on your PATH). If the binary cannot be found, you get one
+warning with instructions instead of noise. Disable the whole feature with
+`basalt.diagnostics.enable: false` — highlighting and snippets never depend
+on the compiler.
+
+## Build task
+
+`Terminal → Run Build Task…` (or `Tasks: Run Task`) offers **"Basalt:
+compile active file"**, which runs the compiler on the current file with
+`-o <name>.c` and reports compiler errors through a problem matcher, so
+failed compiles land in the Problems panel with clickable locations too.
+
 No semicolons are required in Basalt; nothing here adds them.
 
 ## Install
