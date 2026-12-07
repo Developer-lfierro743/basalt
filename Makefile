@@ -46,6 +46,30 @@ wasm: $(BUILD)/basaltc
 	printf '3\n4\n99\nmoved!\n4\n2\n7\n' > $(BUILD)/good_structs.expected
 	node tools/run-wasm.js $(BUILD)/good_structs.wasm | diff - $(BUILD)/good_structs.expected && echo WASM_STRUCTS_OK
 
+# WASM-GC Phase B gate 2 (docs/wasm-gc-plan.md §3.5 step 2): basaltc --wasmgc
+# emits WAT directly (no C in between); tools/bin/wasm-tools — a pinned,
+# prebuilt Bytecode Alliance binary fetched by tools/fetch-wasm-tools.sh (no
+# cargo/npm on this box) — assembles it with `wasm-tools parse`; node
+# tools/run-wasm.js runs it. The self-hosted codegen (src/bsl) must emit
+# byte-identical WAT (parity). Expected output is the "// <line>" block under
+# the "Expected output:" header in tests/good_wasmgc.basalt (that file and the
+# two --wasmgc emitters belong to the C and Basalt workers).
+WASMTOOLS := tools/bin/wasm-tools
+
+wasm-gc: $(BUILD)/basaltc
+	@tools/fetch-wasm-tools.sh
+	./$(BUILD)/basaltc --wasmgc tests/good_wasmgc.basalt -o $(BUILD)/good_wasmgc_c.wat
+	$(WASMTOOLS) parse $(BUILD)/good_wasmgc_c.wat -o $(BUILD)/good_wasmgc_c.wasm
+	sed -n '/Expected output:/,$$p' tests/good_wasmgc.basalt | sed -n -e '1d' -e '/^\/\//{s/^\/\/ \{0,1\}//p' -e 'b' -e '}' -e 'q' > $(BUILD)/good_wasmgc.expected
+	@if [ ! -s $(BUILD)/good_wasmgc.expected ]; then echo "wasm-gc: no expected output: tests/good_wasmgc.basalt lacks an 'Expected output:' comment block (// lines after the header)"; exit 1; fi
+	node tools/run-wasm.js $(BUILD)/good_wasmgc_c.wasm | diff - $(BUILD)/good_wasmgc.expected && echo WASMGC_C_OK
+	./$(BUILD)/basaltc src/bsl/codegen_main.basalt -o $(BUILD)/bsl_codegen.c
+	$(CC) -O2 -std=c11 -o $(BUILD)/bsl_codegen $(BUILD)/bsl_codegen.c -lm
+	./$(BUILD)/bsl_codegen tests/good_wasmgc.basalt --wasmgc -o $(BUILD)/good_wasmgc_b.wat
+	diff $(BUILD)/good_wasmgc_c.wat $(BUILD)/good_wasmgc_b.wat && echo WASMGC_PARITY_OK
+	$(WASMTOOLS) parse $(BUILD)/good_wasmgc_b.wat -o $(BUILD)/good_wasmgc_b.wasm
+	node tools/run-wasm.js $(BUILD)/good_wasmgc_b.wasm | diff - $(BUILD)/good_wasmgc.expected && echo WASMGC_BSL_OK
+
 test: $(BUILD)/basaltc
 	./$(BUILD)/basaltc examples/hello.basalt -o $(BUILD)/hello.c
 	$(CC) -O2 -std=c11 -Wall -Wextra -o $(BUILD)/hello $(BUILD)/hello.c -lm
@@ -160,4 +184,4 @@ test: $(BUILD)/basaltc
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all emit test wasm clean
+.PHONY: all emit test wasm wasm-gc clean
