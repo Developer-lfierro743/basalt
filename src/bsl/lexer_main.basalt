@@ -1,11 +1,11 @@
-// lexer_main.bsl - command-line driver for the Basalt lexer (stage 1b).
+// lexer_main.basalt - command-line driver for the Basalt lexer (stage 1b).
 // Imports the lexer library (tokenize) and provides the single main.
 
-import "lexer.bsl"
+import "lexer.basalt"
 
 make main function {
     if arg_count() != 2 {
-        print "usage: bsl_lexer <file.bsl>"
+        print "usage: bsl_lexer <file.basalt>"
         exit_with(2)
     }
     let path: text = arg_at(1)

@@ -1,7 +1,7 @@
 # Basalt Language Specification — v0.1 (stage 0)
 
 Basalt is a general-purpose, ahead-of-time compiled language. Source files
-use the `.bsl` extension. This spec describes **what the stage-0 bootstrap
+use the `.basalt` extension. This spec describes **what the stage-0 bootstrap
 compiler (`src/basaltc.c`) actually implements today**. Anything marked
 "later stage" is designed intent, not working code — the compiler rejects it
 with a clear error rather than silently accepting it.
@@ -53,7 +53,7 @@ There is **no null value** in Basalt. Absence must be modelled explicitly
 A program is a sequence of top-level forms. Exactly one entry point:
 
 ```basalt
-import "other.bsl"                       // relative to importing file; merged
+import "other.basalt"                       // relative to importing file; merged
 make constant LIMIT: whole = 100         // stage-0 constants: scalar literals only
 make function add(a: whole, b: whole) -> whole {
     return a + b
@@ -63,12 +63,12 @@ make main function {                     // exactly one per program
 }
 ```
 
-- `import "file.bsl"` merges the imported file's constants/functions/structs
+- `import "file.basalt"` merges the imported file's constants/functions/structs
   into the program (the stage-0 merge model, unchanged). Import cycles and
   missing files are compile errors. A file imported twice via different
   paths is merged twice and will trip duplicate-declaration errors —
   import each file once.
-- `import "file.bsl" as Name` (stage 2.2) loads the file under the
+- `import "file.basalt" as Name` (stage 2.2) loads the file under the
   namespace `Name` instead of merging it — see *Modules* below.
 - Functions returning nothing use `-> nothing`. The `-> TYPE` annotation is
   required. `main` cannot be called.
@@ -79,7 +79,7 @@ make main function {                     // exactly one per program
 **Modules (stage 2.2, namespaced imports):**
 
 ```basalt
-import "math.bsl" as Math
+import "math.basalt" as Math
 
 make main function {
     print Math.add(20, 22)              // functions: Math.name(...)
@@ -90,7 +90,7 @@ make main function {
 
 - Qualified access is the *only* access: a namespaced import does **not**
   merge the file's declarations into the global namespace, so plain
-  `add(1, 2)` after `import "math.bsl" as Math` is an error.
+  `add(1, 2)` after `import "math.basalt" as Math` is an error.
 - Reachable through the namespace: functions (`Math.f(...)`), structs (as
   types `Math.Point`, literals `Math.Point { x: 1, y: 2 }`). Constants
   are **not** reachable through a namespace yet — referencing

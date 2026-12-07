@@ -58,9 +58,9 @@
   "Basalt import": {
     "prefix": "import",
     "body": [
-      "import \"${1:module}.bsl\" as ${2:module}"
+      "import \"${1:module}.basalt\" as ${2:module}"
     ],
-    "description": "Basalt import with namespace alias: import \"util.bsl\" as util"
+    "description": "Basalt import with namespace alias: import \"util.basalt\" as util"
   },
   "Basalt print": {
     "prefix": "print",

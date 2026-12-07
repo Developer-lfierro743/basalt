@@ -1,7 +1,7 @@
-// lexer.bsl - stage 1b slice 1: the Basalt lexer, written in Basalt.
+// lexer.basalt - stage 1b slice 1: the Basalt lexer, written in Basalt.
 //
 // Compiled by the stage-0/1a C bootstrap (basaltc), this program reads a
-// .bsl source file and prints its tokens, one per line, in the encoding:
+// .basalt source file and prints its tokens, one per line, in the encoding:
 //
 //     kind|line|col|lexeme
 //
@@ -297,5 +297,5 @@ make function tokenize(src: text) -> list of text {
 }
 
 // NOTE: no main function here by design — this file is the lexer library
-// imported by lexer_main.bsl (tool driver) and by parser.bsl (stage 1b
+// imported by lexer_main.basalt (tool driver) and by parser.basalt (stage 1b
 // slice 2). A program gets exactly one main; importers provide it.

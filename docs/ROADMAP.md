@@ -1,6 +1,6 @@
 # Basalt roadmap
 
-Basalt is Luis's general-purpose language (`.bsl` files, English-readable
+Basalt is Luis's general-purpose language (`.basalt` files, English-readable
 syntax, strict checker, strict memory), built for his game work because
 the languages he tried — Rust, Go, KMP, Java — were too bloated for it.
 This document covers the bootstrap stages, self-hosting criteria, backend
@@ -25,20 +25,20 @@ A language cannot compile itself before it exists. Basalt's answer:
 ### Stage 0 — hand-written C compiler
 
 - **Goal:** `basaltc` in C17/C11-style C at `src/basaltc.c`. CLI:
-  `basaltc file.bsl -o out.c` emits C11. Implements exactly the frozen
+  `basaltc file.basalt -o out.c` emits C11. Implements exactly the frozen
   v0.1 syntax (types `whole, small, byte, fraction, truth, text, nothing`;
   no lists), the strict checker (no implicit conversions beyond fitting
   literal narrowing, use-before-assign, use-after-move, type errors; text
   moves on assign/pass/return, `print` borrows), and builtins
   `text_length`, `whole_to_text`, `fraction_to_text`.
 - **Entry:** frozen v0.1 syntax agreed (this repo's README); examples
-  `hello.bsl` / `game_loop.bsl` and expected-failure tests written against
+  `hello.basalt` / `game_loop.basalt` and expected-failure tests written against
   it; `Makefile` producing `build/basaltc`.
 - **Exit:** `make` builds `build/basaltc`; both examples compile via
-  `basaltc <file>.bsl -o <out>.c`, then with `cc`, and run correctly
+  `basaltc <file>.basalt -o <out>.c`, then with `cc`, and run correctly
   (greeting/arithmetic/if/while/fraction output; game loop ticks and
-  terminates); `tests/bad_move.bsl` (use-after-move of `text`) and
-  `tests/bad_type.bsl` (`whole = 1.5`) are rejected with diagnostics;
+  terminates); `tests/bad_move.basalt` (use-after-move of `text`) and
+  `tests/bad_type.basalt` (`whole = 1.5`) are rejected with diagnostics;
   positive tests pass. No lists anywhere.
 
 ### Stage 1 — compiler rewritten in Basalt
@@ -55,15 +55,15 @@ A language cannot compile itself before it exists. Basalt's answer:
   indexing/`list_push`/`list_length`/`list_get`, plus `byte_at`,
   `text_of_byte`, `text_slice`, `read_file`, `write_file`, `arg_count`,
   `arg_at` (native; wasm traps for FS/argv). **Stage 1b slice 1 (done):**
-  the lexer rewritten in Basalt (`src/bsl/lexer.bsl`) — token streams
+  the lexer rewritten in Basalt (`src/bsl/lexer.basalt`) — token streams
   byte-identical to the C lexer, parity-diffed in `make test` against the
   C compiler's `--tokens` oracle. **Stage 1b slice 2 (done):** the
-  recursive-descent parser in Basalt (`src/bsl/parser.bsl`) — AST dumps
+  recursive-descent parser in Basalt (`src/bsl/parser.basalt`) — AST dumps
   byte-identical to the C `--ast` oracle. **Stage 1b slice 3 (done):**
-  the checker in Basalt (`src/bsl/checker.bsl`) — verdicts (OK /
+  the checker in Basalt (`src/bsl/checker.basalt`) — verdicts (OK /
   ERROR line + exit status) byte-identical to the C `--check` oracle
   over the full good/bad/example suite. **Stage 1b slice 4 (done):**
-  codegen in Basalt (`src/bsl/codegen.bsl`) — generated programs
+  codegen in Basalt (`src/bsl/codegen.basalt`) — generated programs
   behaviour-identical to the C compiler's, native and wasm32.
   **Stage 1 exit met:** the self-compile fixed-point test passes in
   `make test` (gen2 compiles the compiler sources; gen3 behaviour
@@ -82,10 +82,10 @@ A language cannot compile itself before it exists. Basalt's answer:
   a matter of routine (fixed-point test re-run with the stage-2 compiler
   on both sides). Add the features a growing language needs: lists of
   lists (**2.0, done**), structs (**2.1, done**), and a module system on
-  top of the plain `import "x.bsl"` form (**2.2, done** — namespaced
+  top of the plain `import "x.basalt"` form (**2.2, done** — namespaced
   imports; deeper module features remain). Compiler data structures
   (ASTs, symbol tables) become expressible properly.
-- **Stage 2.2 (done): namespaced imports.** `import "x.bsl" as Name`
+- **Stage 2.2 (done): namespaced imports.** `import "x.basalt" as Name`
   loads a file under a namespace — functions `Name.f(...)`, structs as
   types/literals (`Name.Point`, `Name.Point { x: 1, y: 2 }`), and
   constants (`Name.NAME`) — instead of merging it; qualified access is
@@ -93,9 +93,9 @@ A language cannot compile itself before it exists. Basalt's answer:
   error. The legacy merge form is unchanged. Duplicate namespace names
   are compile errors. Implemented in both compilers (token-level
   `Name__name` renaming C-side, the equivalent rename in the Basalt
-  side's import expansion). Tests: `tests/good_modules.bsl` (output
-  diffed in `make test`) and `tests/bad_module_unknown.bsl`,
-  `tests/bad_module_unqualified.bsl`, `tests/bad_module_dup.bsl`
+  side's import expansion). Tests: `tests/good_modules.basalt` (output
+  diffed in `make test`) and `tests/bad_module_unknown.basalt`,
+  `tests/bad_module_unqualified.basalt`, `tests/bad_module_dup.basalt`
   (expected-rejection). What remains in stage 2: making the stage-2
   compiler the routine self-host (Exit below) and deeper module features
   beyond namespaced imports, to be designed against real use.
@@ -161,15 +161,15 @@ Basalt's first real customer is Luis's own game work — Strata: Primordial.
 The plan, in principles, since the detailed ABI comes later:
 
 - **Basalt is the game/general language; Strata stays the engine.** Game
-  logic writes in `.bsl`; the engine (rendering, platform, content) stays
+  logic writes in `.basalt`; the engine (rendering, platform, content) stays
   whatever Strata is built in. The two repos stay separate — the Basalt
   language/compiler repo (`/root/basalt`), and Strata's own engine/game
   code repo. Basalt must remain usable without Strata, and Strata must
   not become a reason to bloat the language.
-- **Compiled ahead-of-time, linked in.** `.bsl` game code compiles
+- **Compiled ahead-of-time, linked in.** `.basalt` game code compiles
   ahead-of-time (generated C at stages 0–2, Wasm-GC from stage 3) and is
   linked/called by the engine build — e.g. an update/tick entry point the
-  engine calls each frame. `examples/game_loop.bsl` is the shape of this:
+  engine calls each frame. `examples/game_loop.basalt` is the shape of this:
   pure headless logic (fixed-timestep accumulator in `fraction`, entity
   state in `whole`, helpers as functions) with no graphics anywhere.
 - **Host functions/imports, designed later.** The engine will expose
@@ -184,7 +184,7 @@ The plan, in principles, since the detailed ABI comes later:
   at compile time on the Basalt side.
 - **Order of work.** (1) Keep early game logic pure and headless, as in
   the example. (2) When a Strata slice needs it, design the minimal host
-  imports for that slice. (3) Compile the `.bsl` to C, link into Strata's
+  imports for that slice. (3) Compile the `.basalt` to C, link into Strata's
   build, call it from the engine loop. (4) Revisit with Wasm-GC when
   stage 3 makes a wasm build of Strata attractive.
 

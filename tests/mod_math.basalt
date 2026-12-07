@@ -1,5 +1,6 @@
-// Library imported with a namespace (`as m`) by good_modules.bsl. Its
-// declarations are reachable only as m.add / m.Point from the importer.
+// Module fixture: imported as `Math` by good_modules.basalt.
+make constant LIMIT: whole = 10
+
 make struct Point {
     x: whole
     y: whole

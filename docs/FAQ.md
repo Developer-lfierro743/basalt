@@ -10,7 +10,7 @@ that applies.
 
 ### 1. What the fuck is Basalt?
 
-A general-purpose programming language (`.bsl` files) designed to be
+A general-purpose programming language (`.basalt` files) designed to be
 small, strict, and readable: English keywords, no implicit conversions,
 compile-time checking of types/assignment/moves, and ahead-of-time
 compilation to native C11 or WebAssembly. The compiler is written in
@@ -59,7 +59,7 @@ make main function {
 }
 ```
 
-Full tour: [`examples/hello.bsl`](../examples/hello.bsl) and
+Full tour: [`examples/hello.basalt`](../examples/hello.basalt) and
 [`docs/SPEC.md`](SPEC.md).
 
 ## The language
@@ -91,7 +91,7 @@ Very. No implicit conversions (fitting literals only), use-before-assign
 is an error, use-after-move is an error, missing returns are errors,
 wrong argument counts/types are errors, duplicate declarations are
 errors. `let x: whole = 1.5` fails at compile time. Eleven
-`tests/bad_*.bsl` programs exist solely to prove these rejections.
+`tests/bad_*.basalt` programs exist solely to prove these rejections.
 
 ### 10. How does memory work? GC? Rust-style borrowing?
 
@@ -179,7 +179,7 @@ Really. `make test` includes the fixed-point section: the C bootstrap
 builds the Basalt compiler (gen1), gen1 compiles the compiler's own
 sources (`src/bsl/`, ~4,400 lines), gen2 compiles them again (gen3),
 and gen2/gen3 behaviour is diffed over the suite: identical. Sources:
-`src/bsl/lexer.bsl`, `parser.bsl`, `checker.bsl`, `codegen.bsl`.
+`src/bsl/lexer.basalt`, `parser.basalt`, `checker.basalt`, `codegen.basalt`.
 
 ### 21. Which compiler should I use — the C one or the Basalt one?
 
@@ -192,7 +192,7 @@ and the future. Use whichever you can build; report divergences as bugs.
 
 Real programs in the covered subset: command-line tools (the compiler
 tooling itself is the largest example), game logic/simulation (see
-`examples/game_loop.bsl` — fixed-timestep loop in pure Basalt),
+`examples/game_loop.basalt` — fixed-timestep loop in pure Basalt),
 prototypes, and wasm logic modules. Missing ecosystem pieces (deeper
 module features, graphics hosts) limit size for now.
 
@@ -219,10 +219,10 @@ with it. No warranty — it's an early alpha, bugs are expected.
 
 ### 26. How do I report a bug or contribute?
 
-File an issue with a minimal `.bsl` reproduction (the issue templates
+File an issue with a minimal `.basalt` reproduction (the issue templates
 walk you through it), or read [`CONTRIBUTING.md`](../CONTRIBUTING.md):
 `make test` and `make wasm` must pass, expected-failure cases go in
-`tests/bad_*.bsl`, runnable cases in `tests/good_*.bsl`.
+`tests/bad_*.basalt`, runnable cases in `tests/good_*.basalt`.
 
 ### 27. What's next on the roadmap?
 
@@ -245,8 +245,8 @@ For most programs, yes. The syntax is familiar (braces, `if`/`while`,
 functions), keywords are English words, semicolons are optional, and
 the checker catches type/assignment/move mistakes at compile time
 instead of at runtime — typos and type mix-ups surface immediately,
-which makes writing code *feel* fast. `examples/hello.bsl` and
-`examples/game_loop.bsl` are deliberately boring to read.
+which makes writing code *feel* fast. `examples/hello.basalt` and
+`examples/game_loop.basalt` are deliberately boring to read.
 
 The honest friction: ownership moves. Passing a `text`, list, or struct
 to a function moves it, so code that reuses a value has to be structured

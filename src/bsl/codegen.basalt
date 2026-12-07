@@ -1,4 +1,4 @@
-// codegen.bsl - stage 1b slice 4: the Basalt code generator, written
+// codegen.basalt - stage 1b slice 4: the Basalt code generator, written
 // in Basalt. Imports the checker library (which imports parser and
 // lexer libraries) and reuses its state layout/helpers. The checker
 // state list is the codegen state too, with two slots repurposed after
@@ -10,7 +10,7 @@
 // slot[10] = literal info, slot[11] = root variable name, "" if none,
 // or the one-byte FRESH sentinel (text_of_byte(1)) for fresh values.
 
-import "checker.bsl"
+import "checker.basalt"
 
 make function runtime_lines_native() -> list of text {
     return [

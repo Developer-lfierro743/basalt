@@ -12,7 +12,7 @@ labels: bug
 ## Reproduction
 
 <!--
-Paste a MINIMAL .bsl program that triggers the bug (smallest useful case).
+Paste a MINIMAL .basalt program that triggers the bug (smallest useful case).
 For checker bugs: the program that should fail but compiles, or vice versa.
 For codegen bugs: the program whose native/wasm output is wrong.
 -->
@@ -27,7 +27,7 @@ make main function {
 
 ```sh
 make
-./build/basaltc <your-file>.bsl -o build/out.c   # or: --wasm, make test, make wasm
+./build/basaltc <your-file>.basalt -o build/out.c   # or: --wasm, make test, make wasm
 cc build/out.c -o build/out && ./build/out
 ```
 

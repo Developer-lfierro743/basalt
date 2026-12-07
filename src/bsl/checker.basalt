@@ -1,4 +1,4 @@
-// checker.bsl - stage 1b slice 3: the Basalt checker, written in Basalt.
+// checker.basalt - stage 1b slice 3: the Basalt checker, written in Basalt.
 //
 // Imports the parser library (which imports the lexer library), parses
 // the input file to the AST dump, then checks the dump with rules and
@@ -25,7 +25,7 @@
 // state list and return it (move in, move out), results via slot [1] —
 // the same convention as the parser slice.
 
-import "parser.bsl"
+import "parser.basalt"
 
 make function field_n(t: text, n: whole) -> text {
     let cur: whole = 0
@@ -2318,6 +2318,6 @@ make function new_checker_state(lines: list of text) -> list of text {
 }
 
 // NOTE: no main function here by design — this file is the checker
-// library imported by checker_main.bsl (tool driver) and codegen.bsl
+// library imported by checker_main.basalt (tool driver) and codegen.basalt
 // (stage 1b slice 4). A program gets exactly one main.
 

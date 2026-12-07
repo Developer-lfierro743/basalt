@@ -1,8 +1,8 @@
 {
   "name": "basalt-lang",
   "displayName": "Basalt Language",
-  "description": "Basalt language support for .bsl files: syntax highlighting, snippets, bracket matching, and folding. Declarative only — no runtime code.",
-  "version": "0.2.1",
+  "description": "Basalt language support for .basalt files: syntax highlighting, snippets, bracket matching, and folding. Declarative only — no runtime code.",
+  "version": "0.3.0",
   "publisher": "Developer-lfierro743",
   "license": "MIT",
   "repository": {
@@ -17,7 +17,7 @@
   ],
   "keywords": [
     "basalt",
-    "bsl",
+    "basalt-language",
     "language",
     "syntax"
   ],
@@ -31,7 +31,7 @@
           "basalt"
         ],
         "extensions": [
-          ".bsl"
+          ".basalt"
         ],
         "configuration": "./language-configuration.json",
         "icon": {

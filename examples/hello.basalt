@@ -1,5 +1,5 @@
-// hello.bsl - a first Basalt program (frozen stage-0 syntax only)
-// Build: basaltc examples/hello.bsl -o build/hello.c
+// hello.basalt - a first Basalt program (frozen stage-0 syntax only)
+// Build: basaltc examples/hello.basalt -o build/hello.c
 
 make function greet(name: text) -> text {
     return "Hello, " + name + "!"

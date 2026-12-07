@@ -17,8 +17,8 @@ target: `clang` + `wasm-ld` and Node.js.
 
 ```sh
 make        # build build/basaltc
-make test   # native examples + all tests/bad_*.bsl rejected + good_*.bsl output diff
-make wasm   # .bsl -> wasm32 (Phase A), run under Node
+make test   # native examples + all tests/bad_*.basalt rejected + good_*.basalt output diff
+make wasm   # .basalt -> wasm32 (Phase A), run under Node
 ```
 
 Both `make test` and `make wasm` must pass before any change is merged.
@@ -28,7 +28,7 @@ CI runs exactly these commands on Ubuntu (`.github/workflows/ci.yml`).
 
 Bugs in a compiler are only useful with a reproduction. Please include:
 
-1. A **minimal `.bsl` program** that triggers the problem (chop it down
+1. A **minimal `.basalt` program** that triggers the problem (chop it down
    until it almost stops reproducing — then add one line back).
 2. The exact commands you ran (`basaltc` flags, `cc`/`clang`, `node`).
 3. The **expected** behaviour vs the **actual** output (paste the exact
@@ -42,18 +42,18 @@ make sure the four points above are covered.
 Especially valuable bug reports:
 
 - A program the checker **accepts but should reject** (type error, use-after
-  -move, use-before-assign, missing return, …) — i.e. a new `tests/bad_*.bsl`.
+  -move, use-before-assign, missing return, …) — i.e. a new `tests/bad_*.basalt`.
 - Native C output that **miscompiles** or crashes at runtime.
-- Native vs wasm **output divergence** for the same `.bsl` program.
+- Native vs wasm **output divergence** for the same `.basalt` program.
 - A crash/hang inside `basaltc` itself (any input that does this is a
   release-blocking bug).
 
 ## Adding tests
 
-- Expected to **fail compilation**: `tests/bad_<name>.bsl`, with a `//`
+- Expected to **fail compilation**: `tests/bad_<name>.basalt`, with a `//`
   comment at the top explaining the expected error. `make test` rejects
-  anything in `tests/bad_*.bsl` that compiles.
-- Expected to **run**: `tests/good_<name>.bsl`, with the expected output in a
+  anything in `tests/bad_*.basalt` that compiles.
+- Expected to **run**: `tests/good_<name>.basalt`, with the expected output in a
   leading comment. If it should be checked by `make test`, add its expected
   output to the diff step in the `Makefile`.
 - Keep tests minimal — if a test needs a paragraph to explain, split it.
@@ -62,7 +62,7 @@ Especially valuable bug reports:
 
 - `src/basaltc.c` is a single-file C11 program (the bootstrap compiler).
   Keep it that way for now; compile clean with `-Wall -Wextra`.
-- Prefer adding checker rules + a `bad_*.bsl` test together: a rule without
+- Prefer adding checker rules + a `bad_*.basalt` test together: a rule without
   a test is a rumour.
 - Native and wasm codegen must stay behaviourally identical. If you change
   one runtime, change/check the other (`make test` + `make wasm`).

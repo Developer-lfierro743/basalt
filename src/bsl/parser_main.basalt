@@ -1,11 +1,11 @@
-// parser_main.bsl - command-line driver for the Basalt parser (stage 1b).
+// parser_main.basalt - command-line driver for the Basalt parser (stage 1b).
 // Imports the parser library (which imports the lexer library).
 
-import "parser.bsl"
+import "parser.basalt"
 
 make main function {
     if arg_count() != 2 {
-        print "usage: bsl_parser <file.bsl>"
+        print "usage: bsl_parser <file.basalt>"
         exit_with(2)
     }
     let path: text = arg_at(1)

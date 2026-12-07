@@ -1,14 +1,14 @@
-// codegen_main.bsl - command-line driver for the Basalt code generator
+// codegen_main.basalt - command-line driver for the Basalt code generator
 // (stage 1b slice 4). Imports the codegen library (which imports the
 // checker, parser, and lexer libraries): lex -> parse -> check ->
 // emit C11 (native or, with --wasm, no-libc C for clang wasm32).
 //
-// Usage: bsl_codegen [--wasm] <file.bsl> -o <out.c>
+// Usage: bsl_codegen [--wasm] <file.basalt> -o <out.c>
 // (On invalid input the checker prints "ERROR <line>" and exits 1;
 // usage errors exit 2. Diagnostics go to stdout — Basalt has no
 // stderr builtin yet.)
 
-import "codegen.bsl"
+import "codegen.basalt"
 
 make main function {
     let wasm_flag: whole = 0
@@ -22,20 +22,20 @@ make main function {
         } else if a == "-o" {
             i = i + 1
             if i >= arg_count() {
-                print "usage: bsl_codegen [--wasm] <file.bsl> -o <out.c>"
+                print "usage: bsl_codegen [--wasm] <file.basalt> -o <out.c>"
                 exit_with(2)
             }
             output = arg_at(i)
         } else if input == "" {
             input = a
         } else {
-            print "usage: bsl_codegen [--wasm] <file.bsl> -o <out.c>"
+            print "usage: bsl_codegen [--wasm] <file.basalt> -o <out.c>"
             exit_with(2)
         }
         i = i + 1
     }
     if input == "" {
-        print "usage: bsl_codegen [--wasm] <file.bsl> -o <out.c>"
+        print "usage: bsl_codegen [--wasm] <file.basalt> -o <out.c>"
         exit_with(2)
     }
     if output == "" {

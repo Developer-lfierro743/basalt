@@ -5,7 +5,7 @@
   "fileTypes": [
     "bsl"
   ],
-  "comment": "TextMate grammar for the Basalt programming language (.bsl), stage 2.1: structs, nested lists, casts, and the full builtin set. Rule order matters: context-sensitive rules (imports, declaration names, type positions) come before generic keyword rules so they win at the same start position.",
+  "comment": "TextMate grammar for the Basalt programming language (.basalt), stage 2.1: structs, nested lists, casts, and the full builtin set. Rule order matters: context-sensitive rules (imports, declaration names, type positions) come before generic keyword rules so they win at the same start position.",
   "patterns": [
     {
       "comment": "Line comment: // to end of line",
@@ -13,7 +13,7 @@
       "match": "//.*$"
     },
     {
-      "comment": "import \"file.bsl\" as ns — the namespace alias is optional; the path capture includes its quotes",
+      "comment": "import \"file.basalt\" as ns — the namespace alias is optional; the path capture includes its quotes",
       "match": "\\b(import)\\s+(\"[^\"]*\")(?:\\s+(as)\\s+([A-Za-z_][A-Za-z0-9_]*))?",
       "captures": {
         "1": {

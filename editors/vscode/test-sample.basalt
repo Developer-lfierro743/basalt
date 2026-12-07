@@ -1,8 +1,8 @@
-// test-sample.bsl — opens in VS Code to eyeball the Basalt grammar.
-// Everything here is valid stage-2.1 Basalt: `basaltc test-sample.bsl` compiles it.
-// Companion file: test-lib.bsl (imported below with a namespace alias).
+// test-sample.basalt — opens in VS Code to eyeball the Basalt grammar.
+// Everything here is valid stage-2.1 Basalt: `basaltc test-sample.basalt` compiles it.
+// Companion file: test-lib.basalt (imported below with a namespace alias).
 
-import "test-lib.bsl" as lib
+import "test-lib.basalt" as lib
 
 make constant LIMIT: whole = 100
 
@@ -86,7 +86,7 @@ make main function {
     }
 
     // host builtins: files, args, exit (native target)
-    write_file("test-sample.out", "written by test-sample.bsl\n")
+    write_file("test-sample.out", "written by test-sample.basalt\n")
     let back: text = read_file("test-sample.out")
     print "read back " + whole_to_text(text_length(back)) + " bytes"
     if arg_count() > 1 {

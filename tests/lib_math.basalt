@@ -1,4 +1,4 @@
-// Library imported by good_import.bsl. Stage-0 imports merge the
+// Library imported by good_import.basalt. Stage-0 imports merge the
 // imported file's declarations into the importing program.
 
 make function square(x: whole) -> whole {

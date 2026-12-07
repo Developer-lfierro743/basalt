@@ -1,8 +1,8 @@
-// Good program: import merges lib_math.bsl.
+// Good program: import merges lib_math.basalt.
 // Expected output:
 // 25 and 42
 
-import "lib_math.bsl"
+import "lib_math.basalt"
 
 make main function {
     let r: whole = square(5)

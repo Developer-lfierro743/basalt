@@ -4,7 +4,7 @@
 // 5
 // 9
 
-import "lib_ns.bsl" as m
+import "lib_ns.basalt" as m
 
 make main function {
     let pts: list of m.Point = [m.Point { x: 2, y: 3 }, m.Point { x: 4, y: 5 }]

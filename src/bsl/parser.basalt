@@ -1,7 +1,7 @@
-// parser.bsl - stage 1b slice 2: the Basalt parser, written in Basalt.
+// parser.basalt - stage 1b slice 2: the Basalt parser, written in Basalt.
 //
-// Imports the lexer library (src/bsl/lexer.bsl) and compiles by the
-// stage-0/1a C bootstrap. Reads a .bsl file, tokenizes it, parses it
+// Imports the lexer library (src/bsl/lexer.basalt) and compiles by the
+// stage-0/1a C bootstrap. Reads a .basalt file, tokenizes it, parses it
 // with recursive descent (same grammar/precedence as the C parser in
 // src/basaltc.c), and prints an AST dump identical in format to the
 // C compiler's `--ast` oracle. `make test` diffs the two outputs.
@@ -24,8 +24,8 @@
 //   (a as type), f(a, b), [a, b], xs[i], grouped exprs transparent.
 //
 // Imports are expanded before parsing (expand_imports below): legacy
-// `import "f.bsl"` splices the file's tokens in (merge model), and
-// stage-2.2 `import "f.bsl" as Ns` parks the file's tokens in a region
+// `import "f.basalt"` splices the file's tokens in (merge model), and
+// stage-2.2 `import "f.basalt" as Ns` parks the file's tokens in a region
 // after the main EOF (markers "%%NSBEGIN:<ns>|<line>" / "%%NSEND") which
 // parse_program parses separately: namespaced struct types get their
 // canonical "Ns.Name" spelling, qualified refs `Ns.member` keep their
@@ -35,7 +35,7 @@
 // to stdout (no stderr builtin yet) with exit status 1 on any error, so
 // the harness checks exit codes for invalid inputs, not message text.
 
-import "lexer.bsl"
+import "lexer.basalt"
 
 make function parse_int(s: text) -> whole {
     let v: whole = 0
@@ -181,7 +181,7 @@ make function seen_contains(seen: text, path: text) -> truth {
     return false
 }
 
-// Stage-2.2 namespaced imports (`import "f.bsl" as Ns`): the imported
+// Stage-2.2 namespaced imports (`import "f.basalt" as Ns`): the imported
 // file's tokens are NOT spliced into the main stream. Instead they are
 // appended after the main EOF, wrapped in marker entries, and
 // parse_program parses them as a separate namespace region (dumping the
@@ -189,8 +189,8 @@ make function seen_contains(seen: text, path: text) -> truth {
 // compiler's --ast dump). A table of namespace members ("%%NSM|..." lines)
 // is appended after a "%%NSTABLE" marker for the checker/codegen drivers.
 //
-//   import "path.bsl"        — legacy merge: spliced as in stage 0.
-//   import "path.bsl" as Ns  — namespaced region; duplicate namespace
+//   import "path.basalt"        — legacy merge: spliced as in stage 0.
+//   import "path.basalt" as Ns  — namespaced region; duplicate namespace
 //                              names and namespaced imports nested inside
 //                              a namespaced import are compile errors.
 // `nsd` counts how many namespaced imports we are inside (0 = top-level
@@ -1196,5 +1196,5 @@ make function parse_program(st: list of text) -> list of text {
 }
 
 // NOTE: no main function here by design — this file is the parser
-// library imported by parser_main.bsl (tool driver) and checker.bsl
+// library imported by parser_main.basalt (tool driver) and checker.basalt
 // (stage 1b slice 3). A program gets exactly one main.

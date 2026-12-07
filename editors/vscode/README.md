@@ -1,7 +1,7 @@
 # Basalt Language for VS Code
 
 Declarative VS Code support for the [Basalt programming language](https://github.com/Developer-lfierro743/basalt)
-(`.bsl` files, stage 2.1). No TypeScript, no runtime code — `package.json`
+(`.basalt` files, stage 2.1). No TypeScript, no runtime code — `package.json`
 contributions only.
 
 ## What it highlights
@@ -68,8 +68,8 @@ Electron apps need three things in a root-only chroot; the script in
 After running the script, plain `code .` and
 `code --install-extension basalt-lang-0.2.1.vsix` work as usual.
 
-To eyeball the grammar without packaging, open `test-sample.bsl` /
-`test-lib.bsl` from this folder in VS Code (or press `F5` on this folder for
+To eyeball the grammar without packaging, open `test-sample.basalt` /
+`test-lib.basalt` from this folder in VS Code (or press `F5` on this folder for
 an Extension Development Host).
 
 ## Setting
@@ -84,11 +84,11 @@ it.
 package.json                       extension manifest (declarative, no "main")
 language-configuration.json        comments, brackets, folding, word pattern
 syntaxes/basalt.tmLanguage.json    TextMate grammar (source.basalt)
-snippets/basalt.json               snippets for .bsl files
+snippets/basalt.json               snippets for .basalt files
 icons/basalt-icon.png              128x128 extension icon
 icons/basalt-icon.svg              SVG source of the same mark
-icons/file-icon.svg                16x16 .bsl file icon
-test-sample.bsl / test-lib.bsl     sample code for eyeballing the grammar
+icons/file-icon.svg                16x16 .basalt file icon
+test-sample.basalt / test-lib.basalt     sample code for eyeballing the grammar
 ```
 
 ## License

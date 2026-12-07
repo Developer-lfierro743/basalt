@@ -1,7 +1,7 @@
 /* basaltc.c - Stage-0 Basalt bootstrap compiler (written in C).
  *
  * This is the FIRST compiler. It cannot be written in Basalt yet:
- * Basalt does not exist until this program compiles .bsl programs.
+ * Basalt does not exist until this program compiles .basalt programs.
  * Stage 1 (see docs/ROADMAP.md) rewrites this compiler in Basalt
  * itself, using stage 0 to build it. That is the bootstrap path.
  *
@@ -280,7 +280,7 @@ typedef struct StructDecl {
     const char *ns; /* namespace tag; name is then the canonical "ns.Name" */
     struct StructDecl *next;
 } StructDecl;
-/* stage-2.2 namespaced imports (`import "f.bsl" as Name`): the imported
+/* stage-2.2 namespaced imports (`import "f.basalt" as Name`): the imported
  * file's functions/structs/constants live in these lists tagged with the
  * namespace, NOT merged into the g_* globals, so they are reachable only
  * as Name.member from the importing program. */
@@ -2608,12 +2608,12 @@ static void dump_program_ast(void) {
 
 static void usage(const char *argv0) {
     fprintf(stderr,
-        "basaltc - stage-0 Basalt bootstrap compiler (.bsl -> C11)\n"
-        "usage: %s <file.bsl> -o <output.c>\n"
-        "       %s <file.bsl>            (writes <name>.c next to the source)\n"
-        "       %s --wasm <file.bsl> -o <output.c>  (no-libc C for clang wasm32)\n"
-        "       %s --tokens <file.bsl>     (print tokens as kind|line|col|lexeme)\n"
-        "       %s --ast <file.bsl>        (print parsed AST dump, parity oracle)\n"
+        "basaltc - stage-0 Basalt bootstrap compiler (.basalt -> C11)\n"
+        "usage: %s <file.basalt> -o <output.c>\n"
+        "       %s <file.basalt>            (writes <name>.c next to the source)\n"
+        "       %s --wasm <file.basalt> -o <output.c>  (no-libc C for clang wasm32)\n"
+        "       %s --tokens <file.basalt>     (print tokens as kind|line|col|lexeme)\n"
+        "       %s --ast <file.basalt>        (print parsed AST dump, parity oracle)\n"
         "then build the C with any C11 compiler, e.g.: cc -O2 -std=c11 out.c -o prog\n",
         argv0, argv0, argv0, argv0, argv0);
 }

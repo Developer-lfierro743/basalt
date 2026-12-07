@@ -49,7 +49,7 @@ here is implemented in `src/basaltc.c`; future-stage items are labelled.
   trade-off. (This rule was tightened after a real double-free bug: a
   conditional move previously restored the pre-branch state, so the
   block-exit free ran on a buffer the taken branch had already freed.
-  Regression tests: `tests/bad_cond_move.bsl`, `tests/good_cond_reassign.bsl`.)
+  Regression tests: `tests/bad_cond_move.basalt`, `tests/good_cond_reassign.basalt`.)
 
 ## Examples
 

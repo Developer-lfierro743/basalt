@@ -1,11 +1,11 @@
-// checker_main.bsl - command-line driver for the Basalt checker (stage 1b).
+// checker_main.basalt - command-line driver for the Basalt checker (stage 1b).
 // Imports the checker library (which imports parser and lexer libraries).
 
-import "checker.bsl"
+import "checker.basalt"
 
 make main function {
     if arg_count() != 2 {
-        print "usage: bsl_checker <file.bsl>"
+        print "usage: bsl_checker <file.basalt>"
         exit_with(2)
     }
     let path: text = arg_at(1)

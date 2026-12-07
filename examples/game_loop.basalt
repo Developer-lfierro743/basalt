@@ -1,4 +1,4 @@
-// game_loop.bsl - a tiny headless game loop in pure stage-0 Basalt
+// game_loop.basalt - a tiny headless game loop in pure stage-0 Basalt
 // Frames feed a fixed-timestep accumulator (fraction); each tick steps
 // the simulation (whole coords) and prints the state. No graphics:
 // this is the shape of game logic in Basalt, minus the engine around it.
