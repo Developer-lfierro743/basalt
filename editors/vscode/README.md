@@ -1,8 +1,9 @@
 # Basalt Language for VS Code
 
-Declarative VS Code support for the [Basalt programming language](https://github.com/Developer-lfierro743/basalt)
-(`.basalt` files, stage 2.1). No TypeScript, no runtime code — `package.json`
-contributions only.
+VS Code support for the [Basalt programming language](https://github.com/Developer-lfierro743/basalt)
+(`.basalt` files): **live compiler diagnostics**, syntax highlighting,
+snippets, a build task, bracket matching, and folding. Plain JavaScript, no
+build step, no dependencies.
 
 ## What it highlights
 
@@ -58,7 +59,7 @@ No semicolons are required in Basalt; nothing here adds them.
 
 ```sh
 cd editors/vscode
-npx --yes @vscode/vsce package   # produces basalt-lang-0.2.1.vsix
+npx --yes @vscode/vsce package   # produces basalt-lang-0.4.0.vsix
 ```
 
 Then in VS Code run **Extensions: Install from VSIX...** and pick the
@@ -66,23 +67,26 @@ generated `.vsix`, or install from a terminal (full path — `code` resolves
 relative paths against the current directory):
 
 ```sh
-code --install-extension editors/vscode/basalt-lang-0.3.0.vsix
+code --install-extension editors/vscode/basalt-lang-0.4.0.vsix
 ```
 
 To eyeball the grammar without packaging, open `test-sample.basalt` /
 `test-lib.basalt` from this folder in VS Code (or press `F5` on this folder for
 an Extension Development Host).
 
-## Setting
+## Settings
 
-`basalt.compiler.path` — path to the Basalt compiler executable
-(default `basaltc`). Reserved for future tooling; highlighting works without
-it.
+- `basalt.compiler.path` — path to the Basalt compiler executable
+  (default `basaltc`). Used for live diagnostics and the build task;
+  highlighting and snippets work without it.
+- `basalt.diagnostics.enable` — run the checker on open/change/save and show
+  errors in the Problems panel (default `true`).
 
 ## Files
 
 ```text
-package.json                       extension manifest (declarative, no "main")
+package.json                       extension manifest (diagnostics, tasks)
+extension.js                       diagnostics provider (plain JS, no build)
 language-configuration.json        comments, brackets, folding, word pattern
 syntaxes/basalt.tmLanguage.json    TextMate grammar (source.basalt)
 snippets/basalt.json               snippets for .basalt files
