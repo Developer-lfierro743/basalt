@@ -155,6 +155,8 @@ static TokenList lex_file(const char *path, const char *from_file, int fl, int f
         char c = src[pos];
         if (c==' '||c=='\t'||c=='\r'||c=='\n') { ADV(); continue; }
         if (c=='/' && src[pos+1]=='/') { while (src[pos] && src[pos]!='\n') ADV(); continue; }
+        if (c=='/' && src[pos+1]=='*') { ADV(); ADV(); while (src[pos] && !(src[pos]=='*' && src[pos+1]=='/')) ADV(); ADV(); continue; }
+        if (c=='(' && src[pos+1]=='*') { ADV(); ADV(); while (src[pos] && !(src[pos]=='*' && src[pos+1]==')')) ADV(); ADV(); continue; }
         Token t; memset(&t, 0, sizeof t); t.file = path; t.line = line; t.col = col;
         if (isalpha((unsigned char)c) || c=='_') {
             int start = pos;

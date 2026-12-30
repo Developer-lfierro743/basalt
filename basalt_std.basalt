@@ -28,6 +28,9 @@ make function println(a: text) -> whole {
 (*           WEBGPU FFI STUBS                                       *
 (*================================================================*))
 
+(*================================================================*)
+(*           WEBGPU FFI STUBS                                       *)
+(*================================================================*)
 make function wgpu_instance_create() -> whole {
     return 0
 }
@@ -42,6 +45,10 @@ make function wgpu_device_request() -> whole {
 
 make function wgpu_texture_create(device: whole, format: whole, width: whole, height: whole) -> whole {
     return 0
+
+(*================================================================*)
+(*           SDL3 FFI STUBS                                         *)
+(*================================================================*)
 }
 
 (*================================================================*)
@@ -71,6 +78,9 @@ make function sdl_set_mouse_grab(grab: whole) -> whole {
 make function sdl_quit() -> whole {
     return 0
 }
+(*================================================================*)
+(*           POST-QUANTUM CRYPTO STUBS                              *)
+
 
 (*================================================================*)
 (*           POST-QUANTUM CRYPTO STUBS                              *
