@@ -2,7 +2,7 @@
 
 # Basalt
 
-**A small, strict, English-readable general-purpose programming language.**
+**Basalt can be for humans and ai agents!**
 
 [![CI](https://github.com/Developer-lfierro743/basalt/actions/workflows/ci.yml/badge.svg)](https://github.com/Developer-lfierro743/basalt/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
