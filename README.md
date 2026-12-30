@@ -283,6 +283,7 @@ behaviour diffs).
 list nesting deeper than 2, deeper module features beyond namespaced
 imports (visibility, re-exports), text/list constants, a wasm host
 filesystem/argv, any FFI/host ABI (SDL3/WebGPU-style C interop is
+PQC (Kyber, Dilithium, Sphincs+) is stage-4 planned work — see `docs/ROADMAP.md`), and a Wasm-GC native emitter (stage 3).
 stage-4 planned work — see `docs/ROADMAP.md`), and a Wasm-GC native
 emitter (stage 3).
 
