@@ -232,6 +232,28 @@ deeper module features remain). Stage 3: native Wasm-GC emitter.
 Stage 4: engine host ABI + Basalt in anger inside Strata. Details and
 exit criteria: [`docs/ROADMAP.md`](ROADMAP.md).
 
+### 27b. Post-Quantum Cryptography (PQC) support?
+
+Basalt's standard library (`basalt_std.basalt`) includes stubs for
+NIST-standardized post-quantum algorithms, emitted as `extern C`
+functions for `--wasm` / cross-platform FFI:
+
+- **Kyber-768 (ML-KEM-768)**: key encapsulation — `bsl_pq_kyber_keypair_public`,
+  `bsl_pq_kyber_keypair_private`, `bsl_pq_kyber_encaps`, `bsl_pq_kyber_decaps`
+- **Dilithium-5 (ML-DSA-87)**: stateless signatures —
+  `bsl_pq_dilithium_keypair_public`, `bsl_pq_dilithium_keypair_private`,
+  `bsl_pq_dilithium_sign`, `bsl_pq_dilithium_verify`
+- **Sphincs+-SHAKE-128s**: hash-based signatures —
+  `bsl_pq_sphincspk_keypair_public`, `bsl_pq_sphincspk_keypair_private`,
+  `bsl_pq_sphincspk_sign`, `bsl_pq_sphincspk_verify`
+
+All functions return `whole` and emit as C-compatible `extern` symbols.
+Real crypto would link against `liboqs` or OS crypto bindings; the stubs
+are compile-verified and intended as FFI entry points for game engines.
+
+See `basalt_std.basalt` for the full stub definitions and `docs/ROADMAP.md`
+for the stage-4 integration plan with Strata.
+
 ### 28. Should I learn Basalt *instead of* Rust/Go/etc.?
 
 No — learn the mature tools for production work. Learn Basalt if you
