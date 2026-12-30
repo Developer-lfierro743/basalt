@@ -261,6 +261,18 @@ want to see (and shape) a small strict language being built in public,
 or to write game logic/tools in it. It's early, it's honest about
 being early, and it's moving fast.
 
+**Why this matters for humans and ai agents!** Basalt was literally
+designed to be read by both people and LLMs: English keywords, strict
+and predictable rules, no implicit magic, and a frozen core (v0.1)
+that won't secretly change out from under you. The README leads with
+`**Basalt can be for humans and ai agents!**` for a reason — the
+language syntax, checker, and memory rules are designed so an AI can
+reason about them reliably, and a human can actually follow them without
+a corporate HR department's worth of exception handling. That's the
+whole point: less bullshit, more punch. If that philosophy clicks for
+you, it's for you; if you need the Rust/Go/C# ecosystems, those are
+available today and have their place.
+
 ### 29. Is this easy to type code with this programming language?
 
 For most programs, yes. The syntax is familiar (braces, `if`/`while`,
