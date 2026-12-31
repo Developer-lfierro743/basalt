@@ -166,6 +166,10 @@ basalt/
 │   ├── workflows/ci.yml          # CI: build + test on Ubuntu/macOS/Windows
 │   ├── ISSUE_TEMPLATE/           # Bug report, feature request templates
 │   └── pull_request_template.md
+├── Docs/
+│   ├── FAQ.md                    # Frequently asked questions
+│   ├── CONTRIBUTING.md           # Contribution guide
+│   └── LICENSE                   # MIT license
 ├── runtime/
 │   └── basalt_runtime.h          # C runtime: print, lists, file I/O, string ops
 ├── src/
@@ -179,7 +183,6 @@ basalt/
 ├── test*.basalt                  # Test programs (hello, structs, lists, errors)
 ├── makefile                      # Build script
 ├── README.md
-└── LICENSE
 ```
 
 ## Roadmap
@@ -200,11 +203,11 @@ basalt/
 4. Run `make` and verify all tests pass
 5. Submit a PR
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+See [Docs/CONTRIBUTING.md](Docs/CONTRIBUTING.md) for details.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE) for details.
+MIT License — see [Docs/LICENSE](Docs/LICENSE) for details.
 
 ---
 
