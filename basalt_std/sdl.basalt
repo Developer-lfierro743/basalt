@@ -1,3 +1,6 @@
+// SDL3 FFI stubs - for real SDL3 support, functions can be marked as extern
+// to generate extern "SDL3" fn declarations instead of definitions.
+
 make function sdl_init(flags: whole) -> whole {
     return 0
 }

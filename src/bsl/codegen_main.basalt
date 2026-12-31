@@ -1,17 +1,14 @@
 // codegen_main.basalt - command-line driver for the Basalt code generator
 // (stage 1b slice 4). Imports the codegen library (which imports the
 // checker, parser, and lexer libraries): lex -> parse -> check ->
-// emit C11 (native or, with --wasm, no-libc C for clang wasm32).
-//
-// Usage: bsl_codegen [--wasm] <file.basalt> -o <out.c>
-// (On invalid input the checker prints "ERROR <line>" and exits 1;
-// usage errors exit 2. Diagnostics go to stdout — Basalt has no
-// stderr builtin yet.)
-
-import "codegen.basalt"
+// emit C11 (native), no-libc C for clang wasm32 MVP, or WAT for Wasm-GC.
+// 
+// Usage: bsl_codegen [--wasm] [--wasmgc] <file.basalt> -o <out>
+import \"codegen.basalt\"
 
 make main function {
     let wasm_flag: whole = 0
+    let wasmgc_flag: whole = 0
     let input: text = ""
     let output: text = ""
     let i: whole = 1
@@ -19,23 +16,25 @@ make main function {
         let a: text = arg_at(i)
         if a == "--wasm" {
             wasm_flag = 1
+        } else if a == "--wasmgc" {
+            wasmgc_flag = 1
         } else if a == "-o" {
             i = i + 1
             if i >= arg_count() {
-                print "usage: bsl_codegen [--wasm] <file.basalt> -o <out.c>"
+                print "usage: bsl_codegen [--wasm] [--wasmgc] <file.basalt> -o <out>"
                 exit_with(2)
             }
             output = arg_at(i)
         } else if input == "" {
             input = a
         } else {
-            print "usage: bsl_codegen [--wasm] <file.basalt> -o <out.c>"
+            print "usage: bsl_codegen [--wasm] [--wasmgc] <file.basalt> -o <out>"
             exit_with(2)
         }
         i = i + 1
     }
     if input == "" {
-        print "usage: bsl_codegen [--wasm] <file.basalt> -o <out.c>"
+        print "usage: bsl_codegen [--wasm] [--wasmgc] <file.basalt> -o <out>"
         exit_with(2)
     }
     if output == "" {
@@ -78,19 +77,3 @@ make main function {
     st = codegen_program(st)
     // the emitted C starts after the dump lines AND the NSM table entries
     let nsm_count: whole = 0
-    let qi: whole = 0
-    while qi < list_length(st) {
-        if pfx(st[qi], "NSM|") {
-            nsm_count = nsm_count + 1
-        }
-        qi = qi + 1
-    }
-    let start: whole = 16 + parse_int(st[5]) + parse_int(st[6]) + parse_int(st[13]) + nsm_count
-    let out: text = ""
-    let k: whole = start
-    while k < list_length(st) {
-        out = out + st[k] + "\n"
-        k = k + 1
-    }
-    write_file(output, out)
-}
