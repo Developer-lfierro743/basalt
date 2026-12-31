@@ -1,0 +1,5 @@
+make function main() -> void {
+    let msg: text = "5 + 3 = ";
+    print(msg);
+    print("\n");
+}

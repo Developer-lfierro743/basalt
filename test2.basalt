@@ -1,0 +1,8 @@
+make struct Point {
+    x: whole,
+    y: whole,
+}
+
+make function main() -> void {
+    print("hello from struct!\n");
+}

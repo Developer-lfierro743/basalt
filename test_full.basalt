@@ -1,0 +1,20 @@
+// Test: struct definition + functions
+
+make struct Point {
+    x: whole,
+    y: whole,
+}
+
+make function add(a: whole, b: whole) -> whole {
+    a + b
+}
+
+make function main() -> void {
+    let p_x: whole = 10;
+    let p_y: whole = 20;
+    let s: whole = add(p_x, p_y);
+    
+    print("sum: ");
+    print(s);
+    print("\n");
+}

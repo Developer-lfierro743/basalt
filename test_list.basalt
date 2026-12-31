@@ -1,0 +1,4 @@
+make function main() -> void {
+    let xs: list of whole = [1, 2, 3];
+    print(xs);
+}

@@ -1,0 +1,6 @@
+make function add(a: whole, b: whole) -> whole {
+    a + b
+}
+make function main() -> void {
+    let x: whole = add("hello", 5);
+}

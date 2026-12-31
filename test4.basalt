@@ -1,0 +1,7 @@
+make function main() -> void {
+    nums = [1, 2, 3];
+    print("nums[0]: ");
+    print(nums[0]);
+    print("\n");
+    print("list length: unknown yet\n");
+}
