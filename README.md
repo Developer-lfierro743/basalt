@@ -168,8 +168,9 @@ basalt/
 │   └── pull_request_template.md
 ├── Docs/
 │   ├── FAQ.md                    # Frequently asked questions
-│   ├── CONTRIBUTING.md           # Contribution guide
-│   └── LICENSE                   # MIT license
+│   └── CONTRIBUTING.md           # Contribution guide
+├── AGENTS.md                     # Machine-readable guide for AI agents
+├── LICENSE                       # MIT (root for GitHub)
 ├── runtime/
 │   └── basalt_runtime.h          # C runtime: print, lists, file I/O, string ops
 ├── src/
@@ -204,6 +205,10 @@ basalt/
 5. Submit a PR
 
 See [Docs/CONTRIBUTING.md](Docs/CONTRIBUTING.md) for details.
+
+## For AI Agents
+
+See [AGENTS.md](AGENTS.md) for machine-readable project guide: structure, pipeline, key files, build/test commands, language reference.
 
 ## License
 
