@@ -1,0 +1,39 @@
+make function wgpu_instance_create() -> whole {
+    return 0
+}
+
+make function wgpu_surface_create() -> whole {
+    return 0
+}
+
+make function wgpu_texture_create() -> whole {
+    return 0
+}
+
+make function wgpu_instance_request_adapter() -> whole {
+    return 0
+}
+
+make function wgpu_adapter_request_device() -> whole {
+    return 0
+}
+
+make function wgpu_device_create_shader_module() -> whole {
+    return 0
+}
+
+make function wgpu_device_create_render_pipeline() -> whole {
+    return 0
+}
+
+make function wgpu_device_create_buffer() -> whole {
+    return 0
+}
+
+make function wgpu_device_create_command_encoder() -> whole {
+    return 0
+}
+
+make function wgpu_get_instance_features() -> whole {
+    return 0
+}

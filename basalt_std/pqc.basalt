@@ -1,0 +1,39 @@
+make function pqc_kyber_keypair() -> whole {
+    return 1
+}
+
+make function pqc_kyber_encaps(pk: whole) -> whole {
+    return 0
+}
+
+make function pqc_kyber_decaps(ct: whole, pk: whole) -> whole {
+    return 0
+}
+
+make function pqc_dilithium_keypair() -> whole {
+    return 1
+}
+
+make function pqc_dilithium_sign(sk: whole, message: text) -> whole {
+    return 0
+}
+
+make function pqc_dilithium_verify(pk: whole, message: text, sig: whole) -> whole {
+    return 1
+}
+
+make function pqc_sphincs8_keypair() -> whole {
+    return 1
+}
+
+make function pqc_sphincs8_sign(sk: whole, message: text) -> whole {
+    return 0
+}
+
+make function pqc_sphincs8_verify(pk: whole, message: text, sig: whole) -> whole {
+    return 1
+}
+
+make function pqc_version() -> text {
+    return "liboqs-basalt 1.0"
+}

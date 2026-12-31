@@ -1,0 +1,19 @@
+make function sdl_init(flags: whole) -> whole {
+    return 0
+}
+
+make function sdl_create_window(title: text, w: whole, h: whole, flags: whole) -> whole {
+    return 0
+}
+
+make function sdl_poll_event(event: whole) -> whole {
+    return 0
+}
+
+make function sdl_quit() -> whole {
+    return 0
+}
+
+make function sdl_get_error() -> text {
+    return "SDL_ERROR"
+}
