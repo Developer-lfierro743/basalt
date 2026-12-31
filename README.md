@@ -121,6 +121,7 @@ make main function {
 | **Operators** | `or and not` · `== != < <= > >=` · `+ - * / %` · unary `-` |
 | **Imports** | `import "path.basalt"` (merge; relative to the importing file) · `import "path.basalt" as Name` (namespaced: `Name.func`, `Name.Struct`, `Name.CONST`) |
 | **Structs** | `make struct Point { x: whole, y: whole }` · literal `Point { x: 1, y: 2 }` · `p.x`, `p.x = 9` |
+| **Block comments** | `(* ... *)` and `/* ... */` (ignored by the lexer) |
 
 **Types:** `whole` (i64) · `small` (i32) · `byte` (u8) · `fraction` (f64) · `truth` (bool) · `text` (owned string) · `nothing` (void) · `list of T` (owned list, nesting depth ≤ 2; literals `[1, 2, 3]`, indexing `xs[i]`, index assignment `xs[i] = v`) · declared struct names (`Point`, `Label`, …; owned values with deep-copy field reads).
 
