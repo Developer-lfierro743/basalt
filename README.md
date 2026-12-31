@@ -122,6 +122,7 @@ make main function {
 | **Imports** | `import "path.basalt"` (merge; relative to the importing file) · `import "path.basalt" as Name` (namespaced: `Name.func`, `Name.Struct`, `Name.CONST`) |
 | **Structs** | `make struct Point { x: whole, y: whole }` · literal `Point { x: 1, y: 2 }` · `p.x`, `p.x = 9` |
 | **Block comments** | `(* ... *)` and `/* ... */` (ignored by the lexer) |
+| **FFI / C interop** | `import "path.cbasalt"` — declare C functions/types for retro-compatibility with graphics libraries (SDL3, WebGPU, etc). See `basalt_std.basalt` for FFI stubs. |
 
 **Types:** `whole` (i64) · `small` (i32) · `byte` (u8) · `fraction` (f64) · `truth` (bool) · `text` (owned string) · `nothing` (void) · `list of T` (owned list, nesting depth ≤ 2; literals `[1, 2, 3]`, indexing `xs[i]`, index assignment `xs[i] = v`) · declared struct names (`Point`, `Label`, …; owned values with deep-copy field reads).
 
@@ -246,7 +247,7 @@ basalt/
 
 **Works today (stages 0–2.2, verified by `make test` and `make wasm`):** the frozen v0.1 syntax plus stage-2 structs, nested lists, and namespaced module imports (`import "x.basalt" as Name` — `Name.func`, `Name.Struct`, `Name.CONST`; the plain merge form unchanged); the strict checker; both compilers (C bootstrap and self-hosted Basalt — fixed-point verified in `make test`); both examples running natively; seventeen `bad_*.basalt` programs correctly rejected with matching error lines; runnable `good_*.basalt` programs (casts, imports, lists, nested lists, structs, modules, host IO, conditional moves) matching expected output; merge and namespaced imports with exact cycle detection; text byte access and native file/argv host builtins; the Phase-A wasm32 backend from both compilers (lists, nested lists, and structs included; file IO/argv trap in the sandbox); and the declarative VS Code extension for `.basalt` in `editors/vscode/`. Lexer, parser, checker, and codegen each have parity harnesses against the C compiler (`--tokens`, `--ast`, `--check`, behaviour diffs).
 
-**Not yet implemented:** struct forward references (declare before use), list nesting deeper than 2, deeper module features beyond namespaced imports (visibility, re-exports), text/list constants, a wasm host filesystem/argv, any FFI/host ABI (SDL3/WebGPU-style C interop is stage-4 planned work — see `docs/ROADMAP.md`), PQC (Kyber, Dilithium, Sphincs+) is stage-4 planned work, and a Wasm-GC native emitter (stage 3).
+**Not yet implemented:** struct forward references (declare before use), list nesting deeper than 2, deeper module features beyond namespaced imports (visibility, re-exports), text/list constants, a wasm host filesystem/argv, FFI/host ABI implementation beyond the documented `import "path.cbasalt"` declarations (see `basalt_std.basalt` for FFI stubs — retro-compatibility with C graphics libraries is stage-4 planned work — see `docs/ROADMAP.md`), PQC (Kyber, Dilithium, Sphincs+) is stage-4 planned work, and a Wasm-GC native emitter (stage 3).
 
 **Known limitations (bugs may exist beyond these):**
 
