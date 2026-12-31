@@ -107,7 +107,7 @@ static int type_is_num(int k) { return type_is_int(k) || k == T_FRACTION; }
 /* ---------- lexer ---------- */
 enum {
     TK_EOF=0, TK_IDENT, TK_WHOLE_LIT, TK_FRACTION_LIT, TK_TEXT_LIT,
-    TK_MAKE, TK_FUNCTION, TK_MAIN, TK_CONSTANT, TK_LET, TK_IF, TK_ELSE, TK_WHILE,
+    TK_MAKE, TK_FUNCTION, TK_MAIN, TK_CONSTANT, TK_EXTERN, TK_LET, TK_IF, TK_ELSE, TK_WHILE,
     TK_RETURN, TK_PRINT, TK_BREAK, TK_CONTINUE, TK_IMPORT,
     TK_AND, TK_OR, TK_NOT, TK_AS, TK_TRUE, TK_FALSE, TK_LIST, TK_OF,
     TK_LPAREN, TK_RPAREN, TK_LBRACE, TK_RBRACE, TK_LBRACKET, TK_RBRACKET, TK_COMMA, TK_COLON, TK_SEMI,
@@ -128,7 +128,7 @@ static void tl_push(TokenList *tl, Token t) {
 }
 
 static const struct { const char *word; int kind; } KEYWORDS[] = {
-    {"make",TK_MAKE},{"function",TK_FUNCTION},{"main",TK_MAIN},{"constant",TK_CONSTANT},
+    {"make",TK_MAKE},{"function",TK_FUNCTION},{"extern",TK_EXTERN},{"main",TK_MAIN},{"constant",TK_CONSTANT},
     {"let",TK_LET},{"if",TK_IF},{"else",TK_ELSE},{"while",TK_WHILE},{"return",TK_RETURN},
     {"print",TK_PRINT},{"break",TK_BREAK},{"continue",TK_CONTINUE},{"import",TK_IMPORT},
     {"and",TK_AND},{"or",TK_OR},{"not",TK_NOT},{"as",TK_AS},{"true",TK_TRUE},
@@ -266,7 +266,7 @@ typedef struct Stmt {
 } Stmt;
 typedef struct { char *name; Type type; Token tok; } Param;
 typedef struct Func {
-    char *name; int is_main; Token tok;
+    char *name; int is_main; int is_extern; Token tok;
     Param *params; int nparams;
     Type ret;
     Stmt *body;
@@ -679,6 +679,7 @@ static int import_on_stack(const char *path) {
 }
 
 static void parse_program_file(const char *path, const char *from_file, int fl, int fc, const char *alias) {
+    int just_extern = 0;  /* track make extern */
     if (import_on_stack(path)) {
         diag(from_file, fl, fc, "import cycle involving '%s'", path); return;
     }
@@ -731,6 +732,8 @@ static void parse_program_file(const char *path, const char *from_file, int fl, 
         }
         p_next(&p); /* make */
         Token *what = p_peek(&p);
+        if (what->kind == TK_EXTERN) { p_next(&p); what = p_peek(&p); just_extern = 1; }
+        else if (what->kind == TK_IDENT && what->text && !strcmp(what->text, "extern")) { p_next(&p); what = p_peek(&p); just_extern = 1; }
         if (what->kind == TK_STRUCT) {
             p_next(&p);
             StructDecl *sd = xmalloc(sizeof *sd); memset(sd,0,sizeof *sd); sd->tok = *what; sd->ns = g_cur_ns;
@@ -799,7 +802,7 @@ static void parse_program_file(const char *path, const char *from_file, int fl, 
         }
         if (what->kind == TK_FUNCTION) {
             p_next(&p);
-            Func *fn = xmalloc(sizeof *fn); memset(fn,0,sizeof *fn); fn->ret = mk_type(T_NOTHING);
+            Func *fn = xmalloc(sizeof *fn); memset(fn,0,sizeof *fn); fn->is_extern = just_extern; just_extern = 0; fn->ret = mk_type(T_NOTHING);
             Token *nm = p_peek(&p);
             if (nm->kind == TK_IDENT) { p_next(&p); fn->name = nm->text; fn->tok = *nm; }
             else { p_err(&p, nm, "expected a function name after 'make function'"); fn->name = xstrdup("_anon"); fn->tok = *nm; }
@@ -2369,6 +2372,19 @@ static void gen_stmt(Stmt *s) {
     }
 }
 static void gen_function(Func *f) {
+    if (f->is_extern) {
+        /* Emit extern declaration for FFI */
+        const char *ret = f->is_main ? "void" : c_type(f->ret);
+        const char *name = f->ns ? xasprintf("bsl_ns_%s_fn_%s", f->ns, f->name)
+                             : xasprintf("bsl_fn_%s", f->name);
+        fprintf(g_out, "extern %s %s(", ret, name);
+        if (!f->nparams) fprintf(g_out, "void");
+        for (int i = 0; i < f->nparams; i++)
+            fprintf(g_out, "%s%s %s", i ? ", " : "", c_type(f->params[i].type), f->params[i].name);
+        fprintf(g_out, ");\n");
+        /* Don't generate body - just the declaration */
+        return;
+    }
     const char *ret = f->is_main ? "void" : c_type(f->ret);
     const char *name = f->is_main ? "bsl_main_fn"
                      : f->ns ? xasprintf("bsl_ns_%s_fn_%s", f->ns, f->name)
@@ -2409,6 +2425,7 @@ static void emit_program(const char *outpath) {
     /* prototypes first so functions can call each other in any order */
     for (Func *f = g_funcs; f; f = f->next) {
         if (f->is_main) { fprintf(g_out, "static void bsl_main_fn(void);\n"); continue; }
+        if (f->is_extern) continue;  /* extern functions get their prototype from gen_function */
         fprintf(g_out, "static %s bsl_fn_%s(", c_type(f->ret), f->name);
         if (!f->nparams) fprintf(g_out, "void");
         for (int i = 0; i < f->nparams; i++)
@@ -2416,6 +2433,7 @@ static void emit_program(const char *outpath) {
         fprintf(g_out, ");\n");
     }
     for (Func *f = g_ns_funcs; f; f = f->next) {
+        if (f->is_extern) continue;  /* extern functions get their prototype from gen_function */
         fprintf(g_out, "static %s bsl_ns_%s_fn_%s(", c_type(f->ret), f->ns, f->name);
         if (!f->nparams) fprintf(g_out, "void");
         for (int i = 0; i < f->nparams; i++)
